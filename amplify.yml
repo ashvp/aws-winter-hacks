@@ -1,0 +1,26 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci
+    build:
+      commands:
+        - npm run build -w @blanket-run/shared
+        - npm run build -w frontend
+  artifacts:
+    baseDirectory: frontend/dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*
+  customHeaders:
+    - pattern: '/sw.js'
+      headers:
+        - key: Cache-Control
+          value: 'no-cache, no-store, must-revalidate'
+    - pattern: '/manifest.webmanifest'
+      headers:
+        - key: Content-Type
+          value: 'application/manifest+json'

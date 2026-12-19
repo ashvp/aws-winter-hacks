@@ -77,8 +77,8 @@ Resources:
   BlanketRunApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../backend/dist
-      Handler: lambda.handler
+      CodeUri: ../backend/dist-lambda
+      Handler: index.handler
       Description: Handles all Blanket Run REST API routes & EventBridge lease-expiry sweeps
       Policies:
         - DynamoDBCrudPolicy:
