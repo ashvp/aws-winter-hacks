@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { getConfig } from '../config.js';
 
 export type DbMode = 'rds-postgres' | 'embedded-pglite';
@@ -49,15 +49,19 @@ async function ensureInitialized(): Promise<void> {
       });
     } else {
       dbMode = 'embedded-pglite';
+      const { PGlite: PGliteCtor } = await import('@electric-sql/pglite');
       if (cfg.useMemoryStores) {
-        pglite = new PGlite();
+        pglite = new PGliteCtor();
       } else {
         fs.mkdirSync(cfg.pgDataDir, { recursive: true });
-        pglite = new PGlite(cfg.pgDataDir);
+        pglite = new PGliteCtor(cfg.pgDataDir);
       }
       await pglite.waitReady;
     }
-  })();
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
   return initPromise;
 }
 

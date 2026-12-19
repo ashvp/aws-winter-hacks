@@ -19,21 +19,40 @@ interface ApiGatewayHttpV2Event {
   'detail-type'?: string;
 }
 
+const CORS_HEADERS = {
+  'Content-Type': 'application/json',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,x-user-id,x-idempotency-key',
+};
+
 let initialized = false;
 
 export async function handler(event: ApiGatewayHttpV2Event) {
-  if (!initialized) {
-    await seedDatabase(false);
-    initialized = true;
-  }
+  try {
+    if (!initialized) {
+      await seedDatabase(false);
+      initialized = true;
+    }
 
-  // EventBridge scheduled event to auto-release expired claim leases
-  if (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event') {
-    const res = await sweepExpiredLeases(false);
+    // EventBridge scheduled event to auto-release expired claim leases
+    if (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event') {
+      const res = await sweepExpiredLeases(false);
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task: 'sweepExpiredLeases', ...res }),
+      };
+    }
+  } catch (err) {
+    console.error('Lambda initialization failed:', err);
     return {
-      statusCode: 200,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task: 'sweepExpiredLeases', ...res }),
+      statusCode: 500,
+      headers: CORS_HEADERS,
+      body: JSON.stringify({
+        error: 'Lambda initialization failed',
+        detail: err instanceof Error ? err.message : String(err),
+      }),
     };
   }
 
