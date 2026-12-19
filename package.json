@@ -1,0 +1,23 @@
+{
+  "name": "blanket-run",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first PWA & AWS hybrid backend for coordinating winter blanket & jacket donations with QR custody tracking, atomic claims, live GPS, and mid-route rerouting.",
+  "workspaces": [
+    "packages/shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,PWA -c cyan,amber \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build -w @blanket-run/shared && npm run build -w backend && npm run build -w frontend",
+    "build:lambda": "npm run build:lambda -w backend",
+    "test": "npm test -w backend",
+    "db:reset": "npm run db:reset -w backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

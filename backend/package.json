@@ -1,0 +1,31 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/localServer.ts",
+    "build": "tsc -p tsconfig.json && npm run build:lambda",
+    "build:lambda": "esbuild src/lambda.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/lambda.cjs --external:@electric-sql/pglite --external:pg-native",
+    "test": "vitest run",
+    "db:reset": "tsx src/db/resetCli.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.726.0",
+    "@aws-sdk/client-geo-routes": "^3.726.0",
+    "@aws-sdk/lib-dynamodb": "^3.726.0",
+    "@blanket-run/shared": "1.0.0",
+    "@electric-sql/pglite": "^0.2.17",
+    "pg": "^8.13.1",
+    "uuid": "^11.0.5",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

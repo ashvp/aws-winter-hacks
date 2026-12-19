@@ -1,0 +1,382 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+
+// Use isolated in-memory real PGlite + in-memory DynamoDB mock for deterministic tests
+process.env.USE_MEMORY_STORES = '1';
+
+import { getLatestByRun, getTrailByRun } from '../db/gpsStore.js';
+import { resetAndSeed } from '../db/migrate.js';
+import { closeDb } from '../db/pgClient.js';
+import { handleRequest } from '../routes/router.js';
+import {
+  autoRerouteClaim,
+  createBatchClaims,
+  createClaim,
+  deliverAllAtStop,
+  deliverClaim,
+  getRerouteOptions,
+  pickupClaim,
+  recordGpsPing,
+  recordVehicleGpsPing,
+  rerouteClaim,
+  sweepExpiredLeases,
+} from '../services/claimService.js';
+import { simulateRaceCondition } from '../services/demoService.js';
+import { getUserById, listBundles, lookupQrCode } from '../services/inventoryService.js';
+import { buildRoutingNetwork } from '../services/routingService.js';
+import { updateShelterRequest } from '../services/shelterService.js';
+
+beforeEach(async () => {
+  await resetAndSeed();
+});
+
+afterAll(async () => {
+  await closeDb();
+});
+
+describe('Blanket Run hybrid backend', () => {
+  it('prevents double-claim race conditions (1 winner, 1 HTTP 409 Conflict with alternatives)', async () => {
+    const res = await simulateRaceCondition({ bundleId: 'bndl-101', targetRequestId: 'req-skk' });
+    const winners = res.attempts.filter((a) => a.outcome === 'WON');
+    const conflicts = res.attempts.filter((a) => a.outcome === 'CONFLICT' && a.statusCode === 409);
+
+    expect(winners).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    expect((conflicts[0].alternatives ?? []).length).toBeGreaterThan(0);
+
+    const bundles = await listBundles();
+    const b101 = bundles.find((b) => b.id === 'bndl-101');
+    expect(b101?.status).toBe('RESERVED');
+    expect(b101?.version).toBe(2);
+  });
+
+  it('deduplicates idempotent claim retries safely', async () => {
+    const aarav = await getUserById('vol-aarav');
+    const key = 'idem-retry-123';
+    const first = await createClaim({
+      bundleId: 'bndl-102',
+      targetRequestId: 'req-aiims',
+      idempotencyKey: key,
+      actor: aarav,
+    });
+    const second = await createClaim({
+      bundleId: 'bndl-102',
+      targetRequestId: 'req-aiims',
+      idempotencyKey: key,
+      actor: aarav,
+    });
+    expect(first.deduplicated).toBe(false);
+    expect(second.deduplicated).toBe(true);
+    expect(second.claim.id).toBe(first.claim.id);
+  });
+
+  it('verifies QR pickup scan and reconciles item count variance', async () => {
+    const priya = await getUserById('vol-priya');
+    const { claim } = await createClaim({
+      bundleId: 'bndl-103',
+      targetRequestId: 'req-aiims',
+      actor: priya,
+    });
+
+    const pickedUp = await pickupClaim({
+      claimId: claim.id,
+      qrCode: 'B103',
+      actualBlankets: 10, // Down from 12 at pickup
+      actualAdultJackets: 3,
+      actualKidsJackets: 4,
+      lat: 28.551,
+      lng: 77.202,
+      actor: priya,
+    });
+
+    expect(pickedUp.status).toBe('IN_TRANSIT');
+    expect(pickedUp.carry.blankets).toBe(10);
+
+    const qr = await lookupQrCode('BR:BNDL-103');
+    expect(qr.kind).toBe('BUNDLE');
+    expect(qr.events?.some((e) => e.eventType === 'VARIANCE_REPORTED')).toBe(true);
+  });
+
+  it('flags mid-route shelter cuts, ranks nearby shelters by live GPS, and supports redirect & split delivery', async () => {
+    const kabir = await getUserById('shl-kabir');
+    const aarav = await getUserById('vol-aarav');
+
+    // Update live GPS near East Delhi before the shelter cuts its need
+    await recordGpsPing({
+      claimId: 'clm-demo-1',
+      lat: 28.645,
+      lng: 77.248,
+      source: 'PHONE_GPS',
+      actor: aarav,
+    });
+
+    // Cut Yamuna Pushta's remaining need below Aarav's 10B / 4AJ / 4KJ load
+    const cut = await updateShelterRequest({
+      requestId: 'req-yamuna',
+      neededBlankets: 8, // 4 delivered -> 4 remaining < 10 carried
+      neededAdultJackets: 4, // 2 delivered -> 2 remaining < 4 carried
+      neededKidsJackets: 0,
+      actor: kabir,
+    });
+
+    expect(cut.flaggedClaimIds).toContain('clm-demo-1');
+
+    const opts = await getRerouteOptions('clm-demo-1');
+    expect(opts.canSplitOriginal).toBe(true);
+    expect(opts.originalRemaining.blankets).toBe(4);
+    expect(opts.options.length).toBeGreaterThan(0);
+
+    // Perform split delivery via Shelter Door QR: drop 4B/2AJ at Yamuna, carry rest to next shelter
+    const nextReqId = opts.options[0].requestId;
+    const afterSplit = await deliverClaim({
+      claimId: 'clm-demo-1',
+      qrCode: 'BR:SHL-YAMUNA',
+      deliveredBlankets: 4,
+      deliveredAdultJackets: 2,
+      deliveredKidsJackets: 0,
+      nextTargetRequestId: nextReqId,
+      actor: aarav,
+    });
+
+    expect(afterSplit.status).toBe('IN_TRANSIT');
+    expect(afterSplit.targetRequestId).toBe(nextReqId);
+    expect(afterSplit.carry).toEqual({ blankets: 6, adultJackets: 2, kidsJackets: 4 });
+
+    // Deliver remainder to redirected shelter via Bundle QR -> stops GPS active tracking
+    const finished = await deliverClaim({
+      claimId: 'clm-demo-1',
+      qrCode: 'BR:BNDL-106',
+      actor: aarav,
+    });
+    expect(finished.status).toBe('DELIVERED');
+    expect(await getLatestByRun('clm-demo-1')).toBeNull();
+    expect((await getTrailByRun('clm-demo-1')).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('supports redirecting a flagged run directly to another shelter', async () => {
+    const aarav = await getUserById('vol-aarav');
+    const redirected = await rerouteClaim({
+      claimId: 'clm-demo-1',
+      action: 'REDIRECT',
+      newTargetRequestId: 'req-skk',
+      actor: aarav,
+    });
+    expect(redirected.targetRequestId).toBe('req-skk');
+    expect(redirected.status).toBe('IN_TRANSIT');
+  });
+
+  it('auto-releases expired claim leases back to AVAILABLE', async () => {
+    const priya = await getUserById('vol-priya');
+    await createClaim({
+      bundleId: 'bndl-104',
+      targetRequestId: 'req-kgate',
+      leaseMinutes: 1,
+      actor: priya,
+    });
+
+    const swept = await sweepExpiredLeases(true);
+    expect(swept.expiredCount).toBe(1);
+
+    const b104 = (await listBundles()).find((b) => b.id === 'bndl-104');
+    expect(b104?.status).toBe('AVAILABLE');
+  });
+
+  it('serves /api/health and /api/bootstrap cleanly through the unified router', async () => {
+    const health = await handleRequest({
+      method: 'GET',
+      path: '/api/health',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    expect(health.statusCode).toBe(200);
+    const boot = await handleRequest({
+      method: 'GET',
+      path: '/api/bootstrap',
+      query: {},
+      headers: { 'x-user-id': 'vol-aarav' },
+      body: undefined,
+    });
+    expect(boot.statusCode).toBe(200);
+    const parsed = JSON.parse(boot.body);
+    expect(parsed.bundles.length).toBe(6);
+    expect(parsed.shelters.length).toBe(4);
+    expect(parsed.routingInfo.algorithm).toBe('FLOYD_WARSHALL');
+    expect(Array.isArray(parsed.trips)).toBe(true);
+    expect(parsed.trips.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('computes Floyd-Warshall APSP road distances, corridor hops, and multi-stop ordering', async () => {
+    const net = await buildRoutingNetwork();
+    expect(net.info.algorithm).toBe('FLOYD_WARSHALL');
+    expect(net.info.nodeCount).toBeGreaterThanOrEqual(12);
+    expect(net.info.edgeCount).toBeGreaterThanOrEqual(18);
+
+    const path = net.shortestPath('cp-cp', 'shl-skk');
+    expect(path.distanceKm).toBeGreaterThan(0);
+    expect(path.distanceKm).toBeLessThan(20);
+    expect(path.nodeIds[0]).toBe('cp-cp');
+    expect(path.nodeIds[path.nodeIds.length - 1]).toBe('shl-skk');
+    expect(path.coords.length).toBeGreaterThanOrEqual(2);
+
+    const opt = net.optimizeStops(28.6315, 77.2167, ['shl-aiims', 'shl-kgate', 'shl-yamuna']);
+    expect(opt.orderedStopIds).toHaveLength(3);
+    expect(opt.totalDistanceKm).toBeGreaterThan(0);
+    expect(opt.routePolyline.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('handles batch multi-bundle claims across different shelters including partial 409 conflicts', async () => {
+    const priya = await getUserById('vol-priya');
+    const aarav = await getUserById('vol-aarav');
+
+    // Aarav snatches bndl-102 first to force a partial conflict on Priya's batch
+    await createClaim({ bundleId: 'bndl-102', targetRequestId: 'req-skk', actor: aarav });
+
+    const batch = await createBatchClaims({
+      items: [
+        { bundleId: 'bndl-101', targetRequestId: 'req-skk' },
+        { bundleId: 'bndl-102', targetRequestId: 'req-aiims' }, // conflicts
+        { bundleId: 'bndl-103', targetRequestId: 'req-aiims' },
+      ],
+      actor: priya,
+    });
+
+    expect(batch.claimedCount).toBe(2);
+    expect(batch.conflictCount).toBe(1);
+    expect(batch.results.find((r) => r.bundleId === 'bndl-102')?.statusCode).toBe(409);
+  });
+
+  it('updates every IN_TRANSIT claim in a vehicle from a single shared GPS ping', async () => {
+    const aarav = await getUserById('vol-aarav');
+    const { claim: second } = await createClaim({
+      bundleId: 'bndl-101',
+      targetRequestId: 'req-skk',
+      actor: aarav,
+    });
+    await pickupClaim({ claimId: second.id, qrCode: 'B101', actor: aarav });
+
+    const gps = await recordVehicleGpsPing({
+      lat: 28.642,
+      lng: 77.24,
+      speedKmh: 28,
+      source: 'PHONE_GPS',
+      actor: aarav,
+    });
+
+    expect(gps.updatedClaimIds).toContain('clm-demo-1');
+    expect(gps.updatedClaimIds).toContain(second.id);
+
+    const latest1 = await getLatestByRun('clm-demo-1');
+    const latest2 = await getLatestByRun(second.id);
+    expect(latest1?.lat).toBe(28.642);
+    expect(latest2?.lat).toBe(28.642);
+  });
+
+  it('detects 0 km detour (alreadyOnRoute) for pre-pickup RESERVED bundles and supports 1-tap auto-reroute', async () => {
+    const priya = await getUserById('vol-priya');
+    const kabir = await getUserById('shl-kabir');
+
+    // Priya reserves B101 -> SKK and B102 -> AIIMS
+    const { claim: c1 } = await createClaim({
+      bundleId: 'bndl-101',
+      targetRequestId: 'req-skk',
+      actor: priya,
+    });
+    await createClaim({
+      bundleId: 'bndl-102',
+      targetRequestId: 'req-aiims',
+      actor: priya,
+    });
+
+    // SKK cancels before Priya even picks up B101
+    const cut = await updateShelterRequest({
+      requestId: 'req-skk',
+      status: 'CANCELLED',
+      actor: kabir,
+    });
+    expect(cut.flaggedClaimIds).toContain(c1.id);
+
+    const opts = await getRerouteOptions(c1.id);
+    expect(opts.isPrePickup).toBe(true);
+    expect(opts.gpsSource).toBe('HUB_LOCATION');
+    expect(opts.algorithm).toBe('FLOYD_WARSHALL');
+
+    const aiimsOpt = opts.options.find((o) => o.shelterId === 'shl-aiims');
+    expect(aiimsOpt?.alreadyOnRoute).toBe(true);
+    expect(aiimsOpt?.detourKm).toBe(0);
+
+    // 1-tap auto-reroute should reassign B101 cleanly to best Floyd-Warshall match
+    const auto = await autoRerouteClaim(c1.id, priya);
+    expect(auto.claim.status).toBe('RESERVED');
+    expect(auto.claim.targetRequestId).toBe(auto.selectedOption.requestId);
+  });
+
+  it('delivers all IN_TRANSIT bundles destined for the same shelter in one Door QR stop drop', async () => {
+    const aarav = await getUserById('vol-aarav');
+    const { claim: second } = await createClaim({
+      bundleId: 'bndl-101',
+      targetRequestId: 'req-yamuna',
+      actor: aarav,
+    });
+    await pickupClaim({ claimId: second.id, qrCode: 'B101', actor: aarav });
+
+    const drop = await deliverAllAtStop({
+      shelterQrCode: 'BR:SHL-YAMUNA',
+      actor: aarav,
+    });
+
+    expect(drop.deliveredCount).toBe(2);
+    expect(drop.claims.every((c) => c.status === 'DELIVERED')).toBe(true);
+    expect(await getLatestByRun('clm-demo-1')).toBeNull();
+    expect(await getLatestByRun(second.id)).toBeNull();
+  });
+
+  it('serves Amazon Location config in bootstrap and turn-by-turn navigation routes', async () => {
+    const boot = await handleRequest({
+      method: 'GET',
+      path: '/api/bootstrap',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    const parsed = JSON.parse(boot.body);
+    expect(parsed.locationConfig).toBeDefined();
+    expect(['AMAZON_LOCATION_MAPS', 'MAPLIBRE_LOCAL_FALLBACK']).toContain(
+      parsed.locationConfig.provider
+    );
+    expect(parsed.systemInfo.locationMode).toBeDefined();
+
+    const navTrip = await handleRequest({
+      method: 'GET',
+      path: '/api/navigation/trip/vol-aarav',
+      query: { mode: 'Car' },
+      headers: {},
+      body: undefined,
+    });
+    expect(navTrip.statusCode).toBe(200);
+    const route = JSON.parse(navTrip.body);
+    expect(route.geometry.length).toBeGreaterThanOrEqual(2);
+    expect(route.legs.length).toBeGreaterThanOrEqual(1);
+    expect(route.legs[0].steps.length).toBeGreaterThanOrEqual(2);
+    expect(route.totalDistanceKm).toBeGreaterThan(0);
+
+    const custom = await handleRequest({
+      method: 'POST',
+      path: '/api/navigation/route',
+      query: {},
+      headers: {},
+      body: {
+        originLat: 28.6315,
+        originLng: 77.2167,
+        stops: [
+          { id: 'shl-yamuna', name: 'Yamuna Pushta Night Shelter', kind: 'SHELTER_DROP', lat: 28.6512, lng: 77.258 },
+          { id: 'shl-skk', name: 'Sarai Kale Khan Rain Basera', kind: 'SHELTER_DROP', lat: 28.5889, lng: 77.2562 },
+        ],
+        travelMode: 'Scooter',
+      },
+    });
+    expect(custom.statusCode).toBe(200);
+    const customRoute = JSON.parse(custom.body);
+    expect(customRoute.legs).toHaveLength(2);
+    expect(customRoute.travelMode).toBe('Scooter');
+  });
+});

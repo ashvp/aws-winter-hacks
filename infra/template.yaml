@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run — Hybrid AWS Backend (API Gateway HTTP API + Lambda + DynamoDB GPS Telemetry + RDS PostgreSQL)
+
+Parameters:
+  DatabaseUrl:
+    Type: String
+    NoEcho: true
+    Description: Amazon RDS PostgreSQL connection string (e.g. postgresql://user:pass@host:5432/blanketrun)
+  DefaultLeaseMinutes:
+    Type: Number
+    Default: 30
+    Description: Minutes a claimed pickup stays reserved before auto-release
+  AwsLocationApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional Amazon Location Service API key (enables v2 Maps & Geo Routes)
+  AwsLocationMapStyle:
+    Type: String
+    Default: Standard
+    Description: Amazon Location v2 Map Style (Standard, Monochrome, Hybrid, Satellite)
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 20
+    MemorySize: 512
+    Environment:
+      Variables:
+        DATABASE_URL: !Ref DatabaseUrl
+        GPS_TABLE_NAME: !Ref BlanketRunGpsTable
+        DEFAULT_LEASE_MINUTES: !Ref DefaultLeaseMinutes
+        AWS_LOCATION_API_KEY: !Ref AwsLocationApiKey
+        AWS_LOCATION_MAP_STYLE: !Ref AwsLocationMapStyle
+        AWS_LOCATION_ROUTES_ENABLED: 'true'
+
+Resources:
+  BlanketRunGpsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-gps-telemetry
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  BlanketRunHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - x-user-id
+          - x-idempotency-key
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - PUT
+          - DELETE
+          - OPTIONS
+
+  BlanketRunApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/dist
+      Handler: lambda.handler
+      Description: Handles all Blanket Run REST API routes & EventBridge lease-expiry sweeps
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BlanketRunGpsTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - geo-routes:CalculateRoutes
+                - geo-maps:GetTile
+                - geo-maps:GetStyleDescriptor
+              Resource: '*'
+      Events:
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+        LeaseSweepSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Description: Auto-release expired RESERVED bundle claim leases
+
+Outputs:
+  ApiUrl:
+    Description: HTTP API Gateway base URL (set as VITE_API_BASE_URL in AWS Amplify)
+    Value: !Sub https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  GpsTableName:
+    Description: DynamoDB table storing high-frequency volunteer GPS pings & TTL breadcrumbs
+    Value: !Ref BlanketRunGpsTable

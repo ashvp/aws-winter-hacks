@@ -1,0 +1,516 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  FlaskConical,
+  Home,
+  Map as MapIcon,
+  Package,
+  QrCode,
+  Truck,
+} from 'lucide-react';
+import type {
+  Claim,
+  DashboardSnapshot,
+  GpsPing,
+  NavigationRoute,
+  NavigationTravelMode,
+} from '@blanket-run/shared';
+import { haversineKm } from '@blanket-run/shared';
+import { api } from './api';
+import { DemoLabDrawer } from './components/DemoLabDrawer';
+import { QrModal } from './components/QrModal';
+import { QrScannerModal } from './components/QrScannerModal';
+import { RerouteModal } from './components/RerouteModal';
+import { ActivityPage } from './pages/ActivityPage';
+import { HubsPage } from './pages/HubsPage';
+import { MapPage } from './pages/MapPage';
+import { RunsPage } from './pages/RunsPage';
+import { SheltersPage } from './pages/SheltersPage';
+
+type Tab = 'runs' | 'map' | 'hubs' | 'shelters' | 'activity';
+
+interface ToastState {
+  msg: string;
+  tone: 'ok' | 'warn' | 'err';
+}
+
+export function App() {
+  const [data, setData] = useState<DashboardSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [userId, setUserId] = useState<string>('vol-aarav');
+  const [tab, setTab] = useState<Tab>('runs');
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [trails, setTrails] = useState<Record<string, GpsPing[]>>({});
+
+  // Modals
+  const [showDemoLab, setShowDemoLab] = useState(false);
+  const [scannerState, setScannerState] = useState<{
+    open: boolean;
+    mode: 'lookup' | 'pickup' | 'deliver';
+    claim: Claim | null;
+  }>({ open: false, mode: 'lookup', claim: null });
+  const [rerouteClaim, setRerouteClaim] = useState<Claim | null>(null);
+  const [qrModal, setQrModal] = useState<{
+    title: string;
+    subtitle: string;
+    qrValue: string;
+    shortCode?: string;
+    details?: string;
+  } | null>(null);
+
+  // Navigation state
+  const [navRoute, setNavRoute] = useState<NavigationRoute | null>(null);
+  const [navMode, setNavMode] = useState<NavigationTravelMode>('Car');
+  const [navLoading, setNavLoading] = useState(false);
+  const navStopSigRef = useRef<string | null>(null);
+
+  // Shared vehicle phone GPS watcher
+  const [vehicleGpsActive, setVehicleGpsActive] = useState(false);
+  const watchIdRef = useRef<number | null>(null);
+  const lastPingRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
+
+  const showToast = useCallback((msg: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
+    setToast({ msg, tone });
+    setTimeout(() => {
+      setToast((prev) => (prev?.msg === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const snap = await api.bootstrap(userId);
+      setData(snap);
+      const activeIds = snap.claims
+        .filter((c) => c.status === 'IN_TRANSIT' || c.status === 'REROUTE_NEEDED')
+        .map((c) => c.id);
+      if (activeIds.length > 0) {
+        const entries = await Promise.all(
+          activeIds.map(async (id) => {
+            try {
+              const res = await api.getTrail(id);
+              return [id, res.trail] as const;
+            } catch {
+              return [id, []] as const;
+            }
+          })
+        );
+        setTrails(Object.fromEntries(entries));
+      }
+    } catch (err) {
+      console.error('Refresh error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    refresh().catch(() => undefined);
+    const id = setInterval(() => {
+      refresh().catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!vehicleGpsActive || !data) return;
+    const stillActive = data.claims.some(
+      (c) =>
+        c.volunteerId === userId &&
+        (c.status === 'IN_TRANSIT' || c.status === 'REROUTE_NEEDED')
+    );
+    if (!stillActive) {
+      if (watchIdRef.current !== null) navigator.geolocation?.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+      setVehicleGpsActive(false);
+      showToast('Trip finished — GPS stopped.', 'ok');
+    }
+  }, [data, vehicleGpsActive, userId, showToast]);
+
+  const toggleVehicleGps = () => {
+    if (vehicleGpsActive) {
+      if (watchIdRef.current !== null) navigator.geolocation?.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+      setVehicleGpsActive(false);
+      showToast('GPS stopped.', 'warn');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      showToast('GPS unavailable on this device.', 'warn');
+      return;
+    }
+
+    if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+    lastPingRef.current = null;
+    setVehicleGpsActive(true);
+    showToast('Vehicle GPS enabled.', 'ok');
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude: lat, longitude: lng, accuracy, speed } = pos.coords;
+        const now = Date.now();
+        const prev = lastPingRef.current;
+        if (prev) {
+          const movedKm = haversineKm(prev.lat, prev.lng, lat, lng);
+          if (movedKm < 0.04 && now - prev.ts < 15_000) return;
+        }
+        lastPingRef.current = { lat, lng, ts: now };
+        api
+          .sendVehicleGpsPing(userId, {
+            lat,
+            lng,
+            accuracyM: accuracy ? Math.round(accuracy) : undefined,
+            speedKmh: speed ? Math.round(speed * 3.6) : undefined,
+            source: 'PHONE_GPS',
+          })
+          .then(() => refresh())
+          .catch(() => undefined);
+      },
+      (err) => {
+        showToast(`GPS error: ${err.message}`, 'warn');
+        setVehicleGpsActive(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+  };
+
+  const startTripNavigation = useCallback(
+    async (modeOverride?: NavigationTravelMode) => {
+      const mode = modeOverride ?? navMode;
+      setNavMode(mode);
+      setNavLoading(true);
+      try {
+        const route = await api.getTripNavigation(userId, mode);
+        setNavRoute(route);
+        setTab('map');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'No active route', 'warn');
+      } finally {
+        setNavLoading(false);
+      }
+    },
+    [userId, navMode, showToast]
+  );
+
+  const startSingleStopNavigation = useCallback(
+    async (target: {
+      id: string;
+      name: string;
+      kind: 'HUB_PICKUP' | 'SHELTER_DROP';
+      lat: number;
+      lng: number;
+    }) => {
+      const trip = data?.trips.find((t) => t.volunteerId === userId);
+      setNavLoading(true);
+      try {
+        const route = await api.calculateRoute({
+          originLat: trip?.currentLat ?? 28.6315,
+          originLng: trip?.currentLng ?? 77.2167,
+          stops: [target],
+          travelMode: navMode,
+        });
+        setNavRoute(route);
+        setTab('map');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Route failed', 'warn');
+      } finally {
+        setNavLoading(false);
+      }
+    },
+    [data, userId, navMode, showToast]
+  );
+
+  useEffect(() => {
+    if (!navRoute || !data) return;
+    const myTrip = data.trips.find((t) => t.volunteerId === userId);
+    const sig = myTrip ? myTrip.stops.map((s) => s.shelterId).join(',') : '';
+    if (navStopSigRef.current !== null && sig && sig !== navStopSigRef.current) {
+      startTripNavigation().catch(() => undefined);
+    }
+    navStopSigRef.current = sig;
+  }, [data, userId, navRoute, startTripNavigation]);
+
+  const currentUser =
+    data?.users.find((u) => u.id === userId) ??
+    data?.users[0] ?? {
+      id: 'vol-aarav',
+      name: 'Aarav Sharma',
+      role: 'VOLUNTEER' as const,
+      phone: '',
+      zone: 'Central Delhi',
+    };
+
+  const rerouteAlertCount =
+    data?.claims.filter((c) => c.status === 'REROUTE_NEEDED').length ?? 0;
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      {/* Minimal 1-row Top Bar */}
+      <header className="sticky top-0 z-30 h-14 border-b border-white/10 bg-zinc-950/90 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-lg items-center justify-between gap-2 px-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <img src="/icon.svg" alt="Blanket Run" className="h-7 w-7 rounded-lg shrink-0" />
+            <span className="font-semibold tracking-tight text-white text-sm truncate">
+              Blanket Run
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {data && (
+              <select
+                value={userId}
+                onChange={(e) => {
+                  setUserId(e.target.value);
+                  const picked = data.users.find((u) => u.id === e.target.value);
+                  if (picked?.role === 'HUB') setTab('hubs');
+                  else if (picked?.role === 'SHELTER') setTab('shelters');
+                  else setTab('runs');
+                }}
+                aria-label="Switch user"
+                className="rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-amber-500 focus:outline-none max-w-[140px] truncate"
+              >
+                {data.users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name.split(' ')[0]} · {u.role.toLowerCase()}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              onClick={() => setTab('activity')}
+              className={`rounded-lg p-2 transition ${
+                tab === 'activity'
+                  ? 'bg-zinc-800 text-white'
+                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
+              }`}
+              aria-label="Activity"
+            >
+              <Activity className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setShowDemoLab(true)}
+              className="rounded-lg p-2 text-amber-400 hover:bg-zinc-900 transition"
+              aria-label="Demo Lab"
+            >
+              <FlaskConical className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      {loading || !data ? (
+        <main className="mx-auto max-w-lg px-4 pt-6 space-y-3">
+          <div className="h-12 animate-pulse rounded-2xl bg-zinc-900" />
+          <div className="h-36 animate-pulse rounded-2xl bg-zinc-900" />
+          <div className="h-36 animate-pulse rounded-2xl bg-zinc-900" />
+        </main>
+      ) : tab === 'map' ? (
+        <main className="pb-16">
+          <MapPage
+            collectionPoints={data.collectionPoints}
+            shelters={data.shelters}
+            activeClaims={data.claims}
+            trips={data.trips}
+            locationConfig={data.locationConfig}
+            navigationRoute={navRoute}
+            travelMode={navMode}
+            navLoading={navLoading}
+            hasUserTrip={data.trips.some((t) => t.volunteerId === userId)}
+            activeLocations={data.activeLocations}
+            trails={trails}
+            onStartNav={(m) => startTripNavigation(m)}
+            onCloseNav={() => {
+              setNavRoute(null);
+              navStopSigRef.current = null;
+            }}
+            onStepGps={() =>
+              api
+                .demoStepGps()
+                .then((r) => {
+                  showToast(`${r.distanceKm.toFixed(1)} km to ${r.targetShelterName}`, 'ok');
+                  return refresh();
+                })
+                .catch((e) => showToast(e.message, 'warn'))
+            }
+          />
+        </main>
+      ) : (
+        <main className="mx-auto max-w-lg px-4 pt-5 pb-24">
+          {tab === 'runs' && (
+            <RunsPage
+              currentUser={currentUser}
+              bundles={data.bundles}
+              claims={data.claims}
+              trips={data.trips}
+              routingInfo={data.routingInfo}
+              shelters={data.shelters}
+              activeLocations={data.activeLocations}
+              vehicleGpsActive={vehicleGpsActive}
+              onToggleVehicleGps={toggleVehicleGps}
+              onStartTripNav={() => startTripNavigation()}
+              onNavigateTarget={startSingleStopNavigation}
+              onOpenScanner={(mode, claim) => setScannerState({ open: true, mode, claim })}
+              onOpenReroute={(claim) => setRerouteClaim(claim)}
+              onShowQr={(title, subtitle, qrValue, shortCode, details) =>
+                setQrModal({ title, subtitle, qrValue, shortCode, details })
+              }
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+
+          {tab === 'hubs' && (
+            <HubsPage
+              currentUser={currentUser}
+              collectionPoints={data.collectionPoints}
+              bundles={data.bundles}
+              onShowQr={(title, subtitle, qrValue, shortCode, details) =>
+                setQrModal({ title, subtitle, qrValue, shortCode, details })
+              }
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+
+          {tab === 'shelters' && (
+            <SheltersPage
+              currentUser={currentUser}
+              shelters={data.shelters}
+              onShowQr={(title, subtitle, qrValue, shortCode, details) =>
+                setQrModal({ title, subtitle, qrValue, shortCode, details })
+              }
+              onRefresh={refresh}
+              onToast={showToast}
+            />
+          )}
+
+          {tab === 'activity' && <ActivityPage events={data.recentEvents} />}
+        </main>
+      )}
+
+      {/* Minimal Toast */}
+      {toast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm pointer-events-none">
+          <div
+            className={`rounded-full px-4 py-2 text-xs font-medium shadow-2xl text-center border ${
+              toast.tone === 'err'
+                ? 'border-rose-500/40 bg-zinc-900 text-rose-200'
+                : toast.tone === 'warn'
+                  ? 'border-amber-500/40 bg-zinc-900 text-amber-200'
+                  : 'border-emerald-500/40 bg-zinc-900 text-emerald-200'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Navigation Bar (kept intact) */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-zinc-950/95 backdrop-blur-md">
+        <div className="mx-auto max-w-lg grid grid-cols-5 items-center h-16 px-1">
+          <button
+            onClick={() => setTab('runs')}
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              tab === 'runs' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <Truck className="h-5 w-5" />
+            <span>Runs</span>
+            {rerouteAlertCount > 0 && (
+              <span className="absolute top-1 right-4 h-2 w-2 rounded-full bg-rose-500" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setTab('map')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              tab === 'map' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <MapIcon className="h-5 w-5" />
+            <span>Map</span>
+          </button>
+
+          <button
+            onClick={() => setScannerState({ open: true, mode: 'lookup', claim: null })}
+            className="flex flex-col items-center justify-center -mt-4"
+            aria-label="Scan QR"
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500 text-zinc-950 shadow-lg ring-4 ring-zinc-950">
+              <QrCode className="h-6 w-6" />
+            </span>
+            <span className="text-[10px] font-semibold text-amber-400 mt-0.5">Scan</span>
+          </button>
+
+          <button
+            onClick={() => setTab('hubs')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              tab === 'hubs' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <Package className="h-5 w-5" />
+            <span>Hubs</span>
+          </button>
+
+          <button
+            onClick={() => setTab('shelters')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              tab === 'shelters' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <Home className="h-5 w-5" />
+            <span>Shelters</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Modals */}
+      {scannerState.open && data && (
+        <QrScannerModal
+          currentUser={currentUser}
+          bundles={data.bundles}
+          shelters={data.shelters}
+          initialMode={scannerState.mode}
+          initialClaim={scannerState.claim}
+          onClose={() => setScannerState({ open: false, mode: 'lookup', claim: null })}
+          onRefresh={refresh}
+          onToast={showToast}
+        />
+      )}
+
+      {rerouteClaim && (
+        <RerouteModal
+          claim={rerouteClaim}
+          currentUser={currentUser}
+          onClose={() => setRerouteClaim(null)}
+          onRefresh={refresh}
+          onOpenSplitDeliver={(claim) => setScannerState({ open: true, mode: 'deliver', claim })}
+          onToast={showToast}
+        />
+      )}
+
+      {qrModal && (
+        <QrModal
+          title={qrModal.title}
+          subtitle={qrModal.subtitle}
+          qrValue={qrModal.qrValue}
+          shortCode={qrModal.shortCode}
+          details={qrModal.details}
+          onClose={() => setQrModal(null)}
+        />
+      )}
+
+      {showDemoLab && (
+        <DemoLabDrawer
+          systemInfo={data?.systemInfo}
+          routingInfo={data?.routingInfo}
+          onClose={() => setShowDemoLab(false)}
+          onRefresh={refresh}
+          onToast={showToast}
+          onNavigateTab={(t) => setTab(t)}
+        />
+      )}
+    </div>
+  );
+}

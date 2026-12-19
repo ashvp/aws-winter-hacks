@@ -1,0 +1,339 @@
+import { useState } from 'react';
+import { Plus, QrCode, X } from 'lucide-react';
+import type {
+  ShelterRequest,
+  ShelterWithRequests,
+  Urgency,
+  UserProfile,
+} from '@blanket-run/shared';
+import { totalItems } from '@blanket-run/shared';
+import { api } from '../api';
+import { UrgencyBadge } from '../components/Badges';
+
+interface SheltersPageProps {
+  currentUser: UserProfile;
+  shelters: ShelterWithRequests[];
+  onShowQr: (title: string, subtitle: string, qrValue: string, shortCode?: string, details?: string) => void;
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
+}
+
+export function SheltersPage({
+  currentUser,
+  shelters,
+  onShowQr,
+  onRefresh,
+  onToast,
+}: SheltersPageProps) {
+  const [editing, setEditing] = useState<ShelterRequest | null>(null);
+  const [editB, setEditB] = useState(0);
+  const [editAJ, setEditAJ] = useState(0);
+  const [editKJ, setEditKJ] = useState(0);
+  const [editUrgency, setEditUrgency] = useState<Urgency>('HIGH');
+  const [busy, setBusy] = useState(false);
+
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [newShelterId, setNewShelterId] = useState(shelters[0]?.id ?? '');
+  const [newUrgency, setNewUrgency] = useState<Urgency>('HIGH');
+  const [newB, setNewB] = useState(10);
+  const [newAJ, setNewAJ] = useState(4);
+  const [newKJ, setNewKJ] = useState(4);
+
+  const openEditor = (req: ShelterRequest) => {
+    setEditing(req);
+    setEditB(req.needed.blankets);
+    setEditAJ(req.needed.adultJackets);
+    setEditKJ(req.needed.kidsJackets);
+    setEditUrgency(req.urgency);
+  };
+
+  const handleSaveEdit = async (cancel = false) => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      const res = await api.updateShelterRequest(currentUser.id, editing.id, {
+        urgency: editUrgency,
+        status: cancel ? 'CANCELLED' : undefined,
+        neededBlankets: editB,
+        neededAdultJackets: editAJ,
+        neededKidsJackets: editKJ,
+      });
+      await onRefresh();
+      setEditing(null);
+      if (res.flaggedClaimIds.length > 0) {
+        onToast(`${res.flaggedClaimIds.length} run(s) flagged to reroute.`, 'warn');
+      } else {
+        onToast('Shelter need updated.', 'ok');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Update failed', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.createShelterRequest(currentUser.id, {
+        shelterId: newShelterId || shelters[0]?.id,
+        urgency: newUrgency,
+        blankets: newB,
+        adultJackets: newAJ,
+        kidsJackets: newKJ,
+      });
+      await onRefresh();
+      setShowNewModal(false);
+      onToast('Request posted.', 'ok');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to post', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 1. Header row */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-white">Shelters</h2>
+        <button
+          onClick={() => setShowNewModal(true)}
+          className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Request
+        </button>
+      </div>
+
+      {/* 2. Clean 4-shelter card list */}
+      <div className="space-y-3">
+        {shelters.map((s) => {
+          const req =
+            s.requests.find((r) => r.status === 'OPEN' || r.status === 'PARTIAL') ?? s.requests[0];
+          const needTotal = req ? Math.max(1, totalItems(req.needed)) : 1;
+          const delTotal = req ? totalItems(req.delivered) : 0;
+          const transitTotal = req ? totalItems(req.inTransit) : 0;
+          const delPct = Math.min(100, Math.round((delTotal / needTotal) * 100));
+          const transitPct = Math.min(100 - delPct, Math.round((transitTotal / needTotal) * 100));
+
+          return (
+            <div
+              key={s.id}
+              className="rounded-2xl border border-white/10 bg-zinc-900/75 p-4 space-y-3"
+            >
+              {/* Name + urgency */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white truncate">{s.name}</div>
+                  <div className="text-xs text-zinc-500">{s.zone}</div>
+                </div>
+                {req && <UrgencyBadge urgency={req.urgency} />}
+              </div>
+
+              {/* Single progress bar */}
+              {req && (
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 flex">
+                    <div className="h-full bg-emerald-500" style={{ width: `${delPct}%` }} />
+                    <div className="h-full bg-sky-400" style={{ width: `${transitPct}%` }} />
+                  </div>
+                  <div className="text-xs text-zinc-400">
+                    {delTotal} / {totalItems(req.needed)} delivered
+                    {transitTotal > 0 && (
+                      <span className="text-sky-400"> · {transitTotal} on the way</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Two minimal actions */}
+              <div className="flex items-center gap-2 pt-0.5">
+                {req && (
+                  <button
+                    onClick={() => openEditor(req)}
+                    className="flex-1 rounded-xl border border-white/10 bg-zinc-800/80 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+                  >
+                    Update Need
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    onShowQr(
+                      s.name,
+                      'Shelter Door QR',
+                      s.doorQrCode,
+                      s.doorQrCode.replace('BR:', ''),
+                      s.address
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-800/80 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  QR
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* New Request Modal */}
+      {showNewModal && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3">
+          <form
+            onSubmit={handleCreate}
+            className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">New Request</h3>
+              <button
+                type="button"
+                onClick={() => setShowNewModal(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={newShelterId || shelters[0]?.id}
+                onChange={(e) => setNewShelterId(e.target.value)}
+                className="rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white"
+              >
+                {shelters.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={newUrgency}
+                onChange={(e) => setNewUrgency(e.target.value as Urgency)}
+                className="rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white"
+              >
+                <option value="CRITICAL">Urgent</option>
+                <option value="HIGH">High</option>
+                <option value="NORMAL">Normal</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="text-xs text-zinc-400">
+                Blankets
+                <input
+                  type="number"
+                  min={0}
+                  value={newB}
+                  onChange={(e) => setNewB(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-zinc-400">
+                Adult
+                <input
+                  type="number"
+                  min={0}
+                  value={newAJ}
+                  onChange={(e) => setNewAJ(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-zinc-400">
+                Kids
+                <input
+                  type="number"
+                  min={0}
+                  value={newKJ}
+                  onChange={(e) => setNewKJ(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+            </div>
+            <button
+              disabled={busy}
+              type="submit"
+              className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950"
+            >
+              {busy ? 'Posting...' : 'Post Request'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Update Need Mid-Route Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3">
+          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">{editing.shelterName}</h3>
+              <button onClick={() => setEditing(null)} className="text-zinc-400 hover:text-white">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <select
+              value={editUrgency}
+              onChange={(e) => setEditUrgency(e.target.value as Urgency)}
+              className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+            >
+              <option value="CRITICAL">Urgent</option>
+              <option value="HIGH">High</option>
+              <option value="NORMAL">Normal</option>
+            </select>
+
+            <div className="grid grid-cols-3 gap-2">
+              <label className="text-xs text-zinc-400">
+                Blankets
+                <input
+                  type="number"
+                  min={0}
+                  value={editB}
+                  onChange={(e) => setEditB(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-zinc-400">
+                Adult
+                <input
+                  type="number"
+                  min={0}
+                  value={editAJ}
+                  onChange={(e) => setEditAJ(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-zinc-400">
+                Kids
+                <input
+                  type="number"
+                  min={0}
+                  value={editKJ}
+                  onChange={(e) => setEditKJ(Math.max(0, Number(e.target.value)))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                disabled={busy}
+                onClick={() => handleSaveEdit(true)}
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-300"
+              >
+                Cancel Need
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => handleSaveEdit(false)}
+                className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
