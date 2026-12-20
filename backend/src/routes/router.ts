@@ -20,6 +20,7 @@ import {
   pickupClaim,
   recordGpsPing,
   recordVehicleGpsPing,
+  reportOverdueClaim,
   rerouteClaim,
   sweepExpiredLeases,
 } from '../services/claimService.js';
@@ -164,6 +165,10 @@ const deliverSchema = z.object({
 const rerouteSchema = z.object({
   action: z.enum(['REDIRECT', 'RETURN']),
   newTargetRequestId: z.string().min(1).optional(),
+});
+
+const overdueSchema = z.object({
+  note: z.string().max(300).optional(),
 });
 
 const gpsPingSchema = z.object({
@@ -426,6 +431,14 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
       const actor = await getUserById(actorId);
       const claim = await cancelClaim(decodeURIComponent(cancelMatch[1]), actor);
       return json(200, claim);
+    }
+
+    const overdueMatch = path.match(/^\/api\/claims\/([^/]+)\/report-overdue$/);
+    if (method === 'POST' && overdueMatch) {
+      const data = parseOrThrow(overdueSchema, req.body);
+      const actor = await getUserById(actorId);
+      const claim = await reportOverdueClaim(decodeURIComponent(overdueMatch[1]), actor, data.note);
+      return json(200, claim, requestId);
     }
 
     const rerouteOptsMatch = path.match(/^\/api\/claims\/([^/]+)\/reroute-options$/);

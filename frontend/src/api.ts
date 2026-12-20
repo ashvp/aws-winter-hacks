@@ -212,6 +212,13 @@ export const api = {
   cancelClaim: (userId: string, claimId: string) =>
     request<Claim>(`/api/claims/${claimId}/cancel`, { method: 'POST', userId }),
 
+  reportOverdueClaim: (userId: string, claimId: string, note?: string) =>
+    request<Claim>(`/api/claims/${claimId}/report-overdue`, {
+      method: 'POST',
+      userId,
+      body: note ? { note } : {},
+    }),
+
   getRerouteOptions: (claimId: string) =>
     request<RerouteOptionsResponse>(`/api/claims/${claimId}/reroute-options`),
 

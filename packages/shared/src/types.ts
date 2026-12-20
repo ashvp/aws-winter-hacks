@@ -28,6 +28,7 @@ export type CustodyEventType =
   | 'REROUTED'
   | 'SPLIT_DELIVERED'
   | 'DELIVERY_SCANNED'
+  | 'OVERDUE_REPORTED'
   | 'CANCELLED'
   | 'RETURNED';
 
@@ -229,6 +230,8 @@ export interface RerouteOption {
   corridorHops: string[];
   etaMinutes: number;
   matchedItems: ItemCounts;
+  fairShareBoost?: boolean;
+  fulfillmentPct?: number;
   lat: number;
   lng: number;
 }

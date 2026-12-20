@@ -19,6 +19,7 @@ import type {
 import { haversineKm } from '@blanket-run/shared';
 import { api } from './api';
 import { DemoLabDrawer } from './components/DemoLabDrawer';
+import { DeliveryReceiptModal, type DeliveryReceipt } from './components/DeliveryReceiptModal';
 import { QrModal } from './components/QrModal';
 import { QrScannerModal } from './components/QrScannerModal';
 import { RerouteModal } from './components/RerouteModal';
@@ -50,6 +51,11 @@ export function App() {
 
   // Modals
   const [showDemoLab, setShowDemoLab] = useState(false);
+  const [deliveryReceipt, setDeliveryReceipt] = useState<DeliveryReceipt | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [syncError, setSyncError] = useState(false);
   const [scannerState, setScannerState] = useState<{
     open: boolean;
     mode: 'lookup' | 'pickup' | 'deliver';
@@ -91,6 +97,7 @@ export function App() {
     try {
       const snap = await api.bootstrap(userId);
       setData(snap);
+      setSyncError(false);
       const activeIds = snap.claims
         .filter((c) => c.status === 'IN_TRANSIT' || c.status === 'REROUTE_NEEDED')
         .map((c) => c.id);
@@ -109,10 +116,25 @@ export function App() {
       }
     } catch (err) {
       console.error('Refresh error:', err);
+      setSyncError(true);
     } finally {
       setLoading(false);
     }
   }, [userId]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOffline(false);
+      refresh().catch(() => undefined);
+    };
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     refresh().catch(() => undefined);
@@ -392,6 +414,29 @@ export function App() {
         </div>
       </header>
 
+      {/* Quiet Offline / Sync Error Bar (only rendered when disconnected) */}
+      {(isOffline || syncError) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-xs text-amber-200"
+        >
+          <div className="mx-auto flex max-w-lg items-center justify-between gap-2">
+            <span>
+              {isOffline
+                ? t('Offline — showing last saved data')
+                : t('Connection issue')}
+            </span>
+            <button
+              onClick={() => refresh()}
+              className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/20"
+            >
+              {t('Retry')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       {loading || !data ? (
         <main id="main-content" className="mx-auto max-w-lg px-4 pt-6 space-y-3">
@@ -471,6 +516,7 @@ export function App() {
             <SheltersPage
               currentUser={currentUser}
               shelters={data.shelters}
+              claims={data.claims}
               onShowQr={(title, subtitle, qrValue, shortCode, details) =>
                 setQrModal({ title, subtitle, qrValue, shortCode, details })
               }
@@ -584,6 +630,7 @@ export function App() {
           initialMode={scannerState.mode}
           initialClaim={scannerState.claim}
           onClose={() => setScannerState({ open: false, mode: 'lookup', claim: null })}
+          onDelivered={(receipt) => setDeliveryReceipt(receipt)}
           onRefresh={refresh}
           onToast={showToast}
         />
@@ -608,6 +655,17 @@ export function App() {
           shortCode={qrModal.shortCode}
           details={qrModal.details}
           onClose={() => setQrModal(null)}
+        />
+      )}
+
+      {deliveryReceipt && (
+        <DeliveryReceiptModal
+          receipt={deliveryReceipt}
+          onClose={() => setDeliveryReceipt(null)}
+          onViewImpact={() => {
+            setDeliveryReceipt(null);
+            setTab('impact');
+          }}
         />
       )}
 

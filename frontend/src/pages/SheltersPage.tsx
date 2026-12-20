@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus, QrCode, Snowflake, X } from 'lucide-react';
 import type {
+  Claim,
   ShelterRequest,
   ShelterWithRequests,
   Urgency,
@@ -15,6 +16,7 @@ import { useLang } from '../translations';
 interface SheltersPageProps {
   currentUser: UserProfile;
   shelters: ShelterWithRequests[];
+  claims?: Claim[];
   onShowQr: (title: string, subtitle: string, qrValue: string, shortCode?: string, details?: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
@@ -23,6 +25,7 @@ interface SheltersPageProps {
 export function SheltersPage({
   currentUser,
   shelters,
+  claims = [],
   onShowQr,
   onRefresh,
   onToast,
@@ -73,6 +76,19 @@ export function SheltersPage({
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Update failed', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReportOverdue = async (claim: Claim) => {
+    setBusy(true);
+    try {
+      await api.reportOverdueClaim(currentUser.id, claim.id);
+      await onRefresh();
+      onToast(`${claim.bundleShortCode} reported overdue — need reopened.`, 'warn');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to report overdue', 'err');
     } finally {
       setBusy(false);
     }
@@ -372,6 +388,42 @@ export function SheltersPage({
                 {t('Save')}
               </button>
             </div>
+
+            {claims.some(
+              (c) =>
+                c.targetRequestId === editing.id &&
+                (c.status === 'IN_TRANSIT' || c.status === 'REROUTE_NEEDED')
+            ) && (
+              <div className="border-t border-white/10 pt-3 space-y-2">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  {t('Incoming runs')}
+                </div>
+                {claims
+                  .filter(
+                    (c) =>
+                      c.targetRequestId === editing.id &&
+                      (c.status === 'IN_TRANSIT' || c.status === 'REROUTE_NEEDED')
+                  )
+                  .map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-950/60 px-3 py-2 text-xs"
+                    >
+                      <span className="truncate text-zinc-200">
+                        {c.bundleShortCode} · {c.volunteerName}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleReportOverdue(c)}
+                        className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                      >
+                        {t('Report overdue')}
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         </div>
       )}

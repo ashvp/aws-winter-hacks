@@ -200,6 +200,11 @@ export function RerouteModal({
                               {t('0 km detour · ON YOUR ROUTE')}
                             </span>
                           )}
+                          {opt.fairShareBoost && (
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                              {t('FairShare')} · {opt.fulfillmentPct ?? 0}%
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-400 flex-wrap">
                           <MapPin className="h-3 w-3 text-sky-400" />

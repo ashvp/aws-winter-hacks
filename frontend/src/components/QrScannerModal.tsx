@@ -17,6 +17,8 @@ import { ItemPills, StatusBadge, formatRelativeTime } from './Badges';
 import { useDialogA11y } from './useDialogA11y';
 import { useLang } from '../translations';
 
+import type { DeliveryReceipt } from './DeliveryReceiptModal';
+
 interface QrScannerModalProps {
   currentUser: UserProfile;
   bundles: Bundle[];
@@ -24,6 +26,7 @@ interface QrScannerModalProps {
   initialMode?: 'lookup' | 'pickup' | 'deliver';
   initialClaim?: Claim | null;
   onClose: () => void;
+  onDelivered?: (receipt: DeliveryReceipt) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
 }
@@ -35,6 +38,7 @@ export function QrScannerModal({
   initialMode = 'lookup',
   initialClaim = null,
   onClose,
+  onDelivered,
   onRefresh,
   onToast,
 }: QrScannerModalProps) {
@@ -179,6 +183,19 @@ export function QrScannerModal({
             : `Delivery QR verified for ${initialClaim.bundleShortCode}! GPS stopped.`,
           'ok'
         );
+        if (!isSplit && onDelivered) {
+          onDelivered({
+            bundleShortCode: initialClaim.bundleShortCode || 'Bundle',
+            shelterName: initialClaim.targetShelterName || 'Shelter',
+            items: {
+              blankets: delBlankets,
+              adultJackets: delAdult,
+              kidsJackets: delKids,
+            },
+            qrCode: code,
+            deliveredAt: new Date().toISOString(),
+          });
+        }
         onClose();
         return;
       }

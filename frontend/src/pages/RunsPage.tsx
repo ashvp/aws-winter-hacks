@@ -107,6 +107,7 @@ export function RunsPage({
   );
   const [showAllActive, setShowAllActive] = useState(false);
   const [showAllAvail, setShowAllAvail] = useState(false);
+  const [maxDistKm, setMaxDistKm] = useState<number | null>(null);
   const [selectedReqByBundle, setSelectedReqByBundle] = useState<Record<string, string>>({});
   const [tripCartIds, setTripCartIds] = useState<string[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -209,8 +210,24 @@ export function RunsPage({
     }
   };
 
+  const refLat = myTrip?.currentLat ?? 28.6315;
+  const refLng = myTrip?.currentLng ?? 77.2167;
+  const rankedAvail = availableBundles
+    .map((b) => ({
+      bundle: b,
+      distKm:
+        b.collectionPointLat != null && b.collectionPointLng != null
+          ? haversineKm(refLat, refLng, b.collectionPointLat, b.collectionPointLng)
+          : null,
+    }))
+    .sort((a, b) => (a.distKm ?? 999) - (b.distKm ?? 999));
+  const filteredAvail =
+    maxDistKm === null
+      ? rankedAvail
+      : rankedAvail.filter((item) => item.distKm === null || item.distKm <= maxDistKm);
+
   const visibleActive = showAllActive ? shownActiveClaims : shownActiveClaims.slice(0, 4);
-  const visibleAvail = showAllAvail ? availableBundles : availableBundles.slice(0, 4);
+  const visibleAvail = showAllAvail ? filteredAvail : filteredAvail.slice(0, 4);
 
   return (
     <div className="space-y-4">
@@ -467,13 +484,45 @@ export function RunsPage({
       {/* AVAILABLE BUNDLES VIEW */}
       {mode === 'available' && (
         <div className="space-y-3">
+          {availableBundles.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {[
+                { label: t('All distances'), value: null },
+                { label: t('Within 5 km'), value: 5 },
+                { label: t('Within 10 km'), value: 10 },
+              ].map((opt) => (
+                <button
+                  key={String(opt.value)}
+                  onClick={() => setMaxDistKm(opt.value)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
+                    maxDistKm === opt.value
+                      ? 'bg-zinc-100 text-zinc-950'
+                      : 'border border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {availableBundles.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 py-10 text-center text-sm text-zinc-400">
               {t('All bundles are claimed.')}
             </div>
+          ) : filteredAvail.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 py-8 px-4 text-center space-y-3">
+              <p className="text-sm text-zinc-400">{t('No bundles within this distance.')}</p>
+              <button
+                onClick={() => setMaxDistKm(null)}
+                className="rounded-xl bg-zinc-800 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-700"
+              >
+                {t('Show all distances')}
+              </button>
+            </div>
           ) : (
             <>
-              {visibleAvail.map((bundle) => {
+              {visibleAvail.map(({ bundle, distKm }) => {
                 const targetReqId = selectedReqByBundle[bundle.id] ?? defaultReqId;
                 const selected = tripCartIds.includes(bundle.id);
                 return (
@@ -492,6 +541,12 @@ export function RunsPage({
                           <span className="font-normal text-zinc-400">
                             {bundle.collectionPointName}
                           </span>
+                          {distKm !== null && (
+                            <span className="font-normal text-zinc-500">
+                              {' '}
+                              · {formatDistance(distKm)}
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-zinc-400 mt-0.5">
                           {formatItemsSummary(bundle.items, t)}
@@ -536,12 +591,12 @@ export function RunsPage({
                 );
               })}
 
-              {availableBundles.length > 4 && (
+              {filteredAvail.length > 4 && (
                 <button
                   onClick={() => setShowAllAvail((v) => !v)}
                   className="w-full py-2 text-xs font-medium text-zinc-400 hover:text-white"
                 >
-                  {showAllAvail ? t('Show less') : `${t('Show all')} (${availableBundles.length})`}
+                  {showAllAvail ? t('Show less') : `${t('Show all')} (${filteredAvail.length})`}
                 </button>
               )}
             </>

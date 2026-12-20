@@ -725,9 +725,18 @@ export async function getRerouteOptions(claimId: string): Promise<RerouteOptions
       shelterId
     );
     const urgency = r.urgency as Urgency;
+    const neededTotal =
+      Number(r.needed_blankets) + Number(r.needed_adult_jackets) + Number(r.needed_kids_jackets);
+    const deliveredTotal =
+      Number(r.delivered_blankets) +
+      Number(r.delivered_adult_jackets) +
+      Number(r.delivered_kids_jackets);
+    const fulfillmentRatio = neededTotal > 0 ? Math.min(1, deliveredTotal / neededTotal) : 1;
+    const fairShareBonus = Math.round((1 - fulfillmentRatio) * 20);
     const matchScore = Math.round(
       (analysis.alreadyOnRoute ? 25 : 0) +
         URGENCY_WEIGHT[urgency] +
+        fairShareBonus +
         matchedTotal * 2 -
         analysis.detourKm * 4 -
         analysis.roadDistanceKm * 1.2
@@ -748,6 +757,8 @@ export async function getRerouteOptions(claimId: string): Promise<RerouteOptions
       corridorHops: analysis.corridorHops,
       etaMinutes: etaMinutes(analysis.roadDistanceKm),
       matchedItems,
+      fairShareBoost: fulfillmentRatio < 0.25,
+      fulfillmentPct: Math.round(fulfillmentRatio * 100),
       lat,
       lng,
     });
@@ -1225,5 +1236,59 @@ export async function cancelClaim(claimId: string, actor: UserProfile): Promise<
     const finalRes = await tx.query(`${CLAIM_SELECT} WHERE c.id = $1`, [claimId]);
     return mapClaimRow(finalRes.rows[0]);
   });
+  return updated;
+}
+
+export async function reportOverdueClaim(
+  claimId: string,
+  actor: UserProfile,
+  note?: string
+): Promise<Claim> {
+  const updated = await withTransaction(async (tx) => {
+    const res = await tx.query(`${CLAIM_SELECT} WHERE c.id = $1 FOR UPDATE OF c`, [claimId]);
+    if (res.rows.length === 0) throw new AppError(404, 'Claim not found.');
+    const existing = mapClaimRow(res.rows[0]);
+    if (existing.status !== 'IN_TRANSIT' && existing.status !== 'REROUTE_NEEDED') {
+      throw new AppError(
+        409,
+        `Only IN_TRANSIT or REROUTE_NEEDED claims can be reported overdue (current: ${existing.status}).`
+      );
+    }
+
+    await tx.query(
+      `UPDATE claims SET status = 'RETURNED', reroute_reason = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE id = $1`,
+      [existing.id]
+    );
+    await tx.query(
+      `UPDATE bundles SET status = 'AVAILABLE', version = version + 1, updated_at = NOW() WHERE id = $1`,
+      [existing.bundleId]
+    );
+
+    const detail = note?.trim() ? ` Note: ${note.trim()}` : '';
+    await tx.query(
+      `
+      INSERT INTO custody_events
+        (id, bundle_id, claim_id, request_id, event_type, actor_id, message, lat, lng, metadata)
+      VALUES
+        ($1, $2, $3, $4, 'OVERDUE_REPORTED', $5, $6, $7, $8, $9::jsonb)
+      `,
+      [
+        `evt-${uuidv4().slice(0, 8)}`,
+        existing.bundleId,
+        existing.id,
+        existing.targetRequestId,
+        actor.id,
+        `${actor.name} reported ${existing.bundleShortCode} overdue for ${existing.targetShelterName}; unmet need reopened and bundle released to AVAILABLE.${detail}`,
+        existing.lastLat,
+        existing.lastLng,
+        JSON.stringify({ note: note?.trim() || null, previousVolunteerId: existing.volunteerId }),
+      ]
+    );
+
+    const finalRes = await tx.query(`${CLAIM_SELECT} WHERE c.id = $1`, [existing.id]);
+    return mapClaimRow(finalRes.rows[0]);
+  });
+
+  await clearActiveLocation(updated.id);
   return updated;
 }
