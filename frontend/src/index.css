@@ -14,6 +14,20 @@
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     padding-bottom: env(safe-area-inset-bottom);
   }
+
+  :focus-visible {
+    outline: 2px solid #f59e0b;
+    outline-offset: 2px;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Dark minimal overrides for MapLibre GL popups & controls */
@@ -72,6 +86,13 @@
 
 .gps-pulse {
   animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gps-pulse,
+  .animate-pulse {
+    animation: none !important;
+  }
 }
 
 /* Keep Tamil & Devanagari vowel marks clear and unclipped */

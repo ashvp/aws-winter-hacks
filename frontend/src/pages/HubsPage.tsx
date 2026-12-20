@@ -3,6 +3,7 @@ import { Pencil, Plus, QrCode, X } from 'lucide-react';
 import type { Bundle, CollectionPoint, UserProfile } from '@blanket-run/shared';
 import { api } from '../api';
 import { StatusBadge, formatItemsSummary } from '../components/Badges';
+import { useDialogA11y } from '../components/useDialogA11y';
 import { useLang } from '../translations';
 
 interface HubsPageProps {
@@ -40,6 +41,9 @@ export function HubsPage({
   const [rcB, setRcB] = useState(0);
   const [rcAJ, setRcAJ] = useState(0);
   const [rcKJ, setRcKJ] = useState(0);
+
+  useDialogA11y(showPackModal, () => setShowPackModal(false));
+  useDialogA11y(Boolean(recounting), () => setRecounting(null));
 
   const filtered =
     filterCpId === 'ALL' ? bundles : bundles.filter((b) => b.collectionPointId === filterCpId);
@@ -198,17 +202,26 @@ export function HubsPage({
 
       {/* Pack Modal */}
       {showPackModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPackModal(false);
+          }}
+        >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pack-modal-title"
             onSubmit={handlePack}
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">Pack Bundle</h3>
+              <h3 id="pack-modal-title" className="text-base font-semibold text-white">Pack Bundle</h3>
               <button
                 type="button"
+                aria-label="Close pack modal"
                 onClick={() => setShowPackModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -279,13 +292,24 @@ export function HubsPage({
 
       {/* Recount Modal */}
       {recounting && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRecounting(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="recount-modal-title"
+            className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">Recount {recounting.shortCode}</h3>
+              <h3 id="recount-modal-title" className="text-base font-semibold text-white">Recount {recounting.shortCode}</h3>
               <button
+                aria-label="Close recount modal"
                 onClick={() => setRecounting(null)}
-                className="text-zinc-400 hover:text-white"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>

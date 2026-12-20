@@ -9,6 +9,7 @@ import type {
 import { totalItems } from '@blanket-run/shared';
 import { api } from '../api';
 import { UrgencyBadge } from '../components/Badges';
+import { useDialogA11y } from '../components/useDialogA11y';
 import { useLang } from '../translations';
 
 interface SheltersPageProps {
@@ -40,6 +41,9 @@ export function SheltersPage({
   const [newB, setNewB] = useState(10);
   const [newAJ, setNewAJ] = useState(4);
   const [newKJ, setNewKJ] = useState(4);
+
+  useDialogA11y(showNewModal, () => setShowNewModal(false));
+  useDialogA11y(Boolean(editing), () => setEditing(null));
 
   const openEditor = (req: ShelterRequest) => {
     setEditing(req);
@@ -195,17 +199,26 @@ export function SheltersPage({
 
       {/* New Request Modal */}
       {showNewModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowNewModal(false);
+          }}
+        >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="new-request-title"
             onSubmit={handleCreate}
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">New Request</h3>
+              <h3 id="new-request-title" className="text-base font-semibold text-white">New Request</h3>
               <button
                 type="button"
+                aria-label="Close new request modal"
                 onClick={() => setShowNewModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -277,11 +290,25 @@ export function SheltersPage({
 
       {/* Update Need Mid-Route Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditing(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-need-title"
+            className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">{editing.shelterName}</h3>
-              <button onClick={() => setEditing(null)} className="text-zinc-400 hover:text-white">
+              <h3 id="update-need-title" className="text-base font-semibold text-white">{editing.shelterName}</h3>
+              <button
+                aria-label="Close update need modal"
+                onClick={() => setEditing(null)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>

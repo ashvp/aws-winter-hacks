@@ -299,6 +299,13 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-amber-500 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-zinc-950"
+      >
+        Skip to main content
+      </a>
+
       {/* Minimal 1-row Top Bar */}
       <header className="sticky top-0 z-30 h-14 border-b border-white/10 bg-zinc-950/90 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-lg items-center justify-between gap-2 px-4">
@@ -349,7 +356,8 @@ export function App() {
             </button>
             <button
               onClick={() => setTab('impact')}
-              className={`rounded-lg p-2 transition ${
+              aria-current={tab === 'impact' ? 'page' : undefined}
+              className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-2 transition ${
                 tab === 'impact'
                   ? 'bg-zinc-800 text-white'
                   : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
@@ -361,7 +369,8 @@ export function App() {
             </button>
             <button
               onClick={() => setTab('activity')}
-              className={`rounded-lg p-2 transition ${
+              aria-current={tab === 'activity' ? 'page' : undefined}
+              className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-2 transition ${
                 tab === 'activity'
                   ? 'bg-zinc-800 text-white'
                   : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
@@ -373,7 +382,7 @@ export function App() {
             </button>
             <button
               onClick={() => setShowDemoLab(true)}
-              className="rounded-lg p-2 text-amber-400 hover:bg-zinc-900 transition"
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-2 text-amber-400 hover:bg-zinc-900 transition"
               aria-label={t('Demo Lab')}
               title={t('Demo Lab')}
             >
@@ -385,13 +394,13 @@ export function App() {
 
       {/* Main Content */}
       {loading || !data ? (
-        <main className="mx-auto max-w-lg px-4 pt-6 space-y-3">
+        <main id="main-content" className="mx-auto max-w-lg px-4 pt-6 space-y-3">
           <div className="h-12 animate-pulse rounded-2xl bg-zinc-900" />
           <div className="h-36 animate-pulse rounded-2xl bg-zinc-900" />
           <div className="h-36 animate-pulse rounded-2xl bg-zinc-900" />
         </main>
       ) : tab === 'map' ? (
-        <main className="pb-16">
+        <main id="main-content" className="pb-16">
           <MapPage
             collectionPoints={data.collectionPoints}
             shelters={data.shelters}
@@ -421,7 +430,7 @@ export function App() {
           />
         </main>
       ) : (
-        <main className="mx-auto max-w-lg px-4 pt-5 pb-24">
+        <main id="main-content" className="mx-auto max-w-lg px-4 pt-5 pb-24">
           {tab === 'runs' && (
             <RunsPage
               currentUser={currentUser}
@@ -478,7 +487,11 @@ export function App() {
 
       {/* Minimal Toast */}
       {toast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm pointer-events-none">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm pointer-events-none"
+        >
           <div
             className={`rounded-full px-4 py-2 text-xs font-medium shadow-2xl text-center border ${
               toast.tone === 'err'
@@ -494,24 +507,32 @@ export function App() {
       )}
 
       {/* Bottom Navigation Bar (kept intact) */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-zinc-950/95 backdrop-blur-md">
+      <nav
+        aria-label="Primary navigation"
+        className="fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-zinc-950/95 backdrop-blur-md"
+      >
         <div className="mx-auto max-w-lg grid grid-cols-5 items-center h-16 px-1">
           <button
             onClick={() => setTab('runs')}
-            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            aria-current={tab === 'runs' ? 'page' : undefined}
+            className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
               tab === 'runs' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >
             <Truck className="h-5 w-5" />
             <span>{t('Runs')}</span>
             {rerouteAlertCount > 0 && (
-              <span className="absolute top-1 right-4 h-2 w-2 rounded-full bg-rose-500" />
+              <span
+                aria-label={`${rerouteAlertCount} reroute alerts`}
+                className="absolute top-1 right-4 h-2 w-2 rounded-full bg-rose-500"
+              />
             )}
           </button>
 
           <button
             onClick={() => setTab('map')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            aria-current={tab === 'map' ? 'page' : undefined}
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
               tab === 'map' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >
@@ -521,7 +542,7 @@ export function App() {
 
           <button
             onClick={() => setScannerState({ open: true, mode: 'lookup', claim: null })}
-            className="flex flex-col items-center justify-center -mt-4"
+            className="flex min-h-[44px] flex-col items-center justify-center -mt-4"
             aria-label={t('Scan')}
           >
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500 text-zinc-950 shadow-lg ring-4 ring-zinc-950">
@@ -532,7 +553,8 @@ export function App() {
 
           <button
             onClick={() => setTab('hubs')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            aria-current={tab === 'hubs' ? 'page' : undefined}
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
               tab === 'hubs' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >
@@ -542,7 +564,8 @@ export function App() {
 
           <button
             onClick={() => setTab('shelters')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            aria-current={tab === 'shelters' ? 'page' : undefined}
+            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
               tab === 'shelters' ? 'text-amber-400' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >

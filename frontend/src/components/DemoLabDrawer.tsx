@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { RaceSimulationResult, RoutingGraphInfo, SystemInfo } from '@blanket-run/shared';
 import { api } from '../api';
+import { useDialogA11y } from './useDialogA11y';
 
 interface DemoLabDrawerProps {
   systemInfo?: SystemInfo;
@@ -38,6 +39,8 @@ export function DemoLabDrawer({
   const [busy, setBusy] = useState<string | null>(null);
   const [raceResult, setRaceResult] = useState<RaceSimulationResult | null>(null);
 
+  useDialogA11y(true, onClose);
+
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
     try {
@@ -51,21 +54,32 @@ export function DemoLabDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4">
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-amber-500/40 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="demo-lab-title"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-amber-500/40 bg-zinc-900 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
           <div className="flex items-center gap-2">
             <FlaskConical className="h-5 w-5 text-amber-400" />
             <div>
-              <h3 className="font-semibold text-white">Demo Lab & Conflict Simulator</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 id="demo-lab-title" className="font-semibold text-white">Demo Lab & Conflict Simulator</h3>
+              <p className="text-[11px] text-zinc-400">
                 Prove concurrency locking, GPS tracking & mid-route rerouting live
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Close Demo Lab"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -73,8 +87,8 @@ export function DemoLabDrawer({
 
         <div className="space-y-2.5 p-4">
           {systemInfo && (
-            <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-2.5 text-[11px] text-slate-400 space-y-1">
-              <div className="font-semibold text-slate-300">Active Hybrid Architecture</div>
+            <div className="rounded-xl border border-white/10 bg-zinc-950/80 p-2.5 text-[11px] text-zinc-400 space-y-1">
+              <div className="font-semibold text-zinc-300">Active Hybrid Architecture</div>
               <div>
                 PostgreSQL:{' '}
                 <span className="font-mono text-emerald-300">{systemInfo.dbMode}</span>
@@ -123,7 +137,7 @@ export function DemoLabDrawer({
               <div className="text-sm font-semibold text-emerald-200">
                 {autopilotOn ? 'Stop Live City Autopilot' : 'Start Live City Autopilot'}
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-zinc-400">
                 Autonomous volunteers glide along real Amazon Location roads, pack QR bundles, surge demand, and deliver (auto-stops in 3 min).
               </div>
             </div>
@@ -149,20 +163,20 @@ export function DemoLabDrawer({
               <div className="text-sm font-semibold text-amber-200">
                 {busy === 'race' ? 'Running 20-Way Race...' : '1. 20-Way Simultaneous Claim Race'}
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-zinc-400">
                 Fires 20 volunteers claiming the exact same bundle simultaneously. Proves 1 win, 19 HTTP 409 blocks, 0 oversold.
               </div>
             </div>
           </button>
 
           {raceResult && (
-            <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-slate-200 font-semibold">
+            <div className="rounded-xl border border-white/10 bg-zinc-950 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-zinc-200 font-semibold">
                 <span>
                   {raceResult.bundleShortCode}: {raceResult.wonCount} WON ·{' '}
                   {raceResult.conflictCount} BLOCKED (409)
                 </span>
-                <span className="font-mono text-[11px] text-slate-500">{raceResult.elapsedMs} ms</span>
+                <span className="font-mono text-[11px] text-zinc-500">{raceResult.elapsedMs} ms</span>
               </div>
               <div
                 className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
@@ -196,7 +210,7 @@ export function DemoLabDrawer({
                   </div>
                 ))}
                 {raceResult.attempts.length > 6 && (
-                  <div className="text-[10px] text-slate-500 text-center">
+                  <div className="text-[10px] text-zinc-500 text-center">
                     + {raceResult.attempts.length - 6} more blocked with HTTP 409 Conflict
                   </div>
                 )}
@@ -225,7 +239,7 @@ export function DemoLabDrawer({
               <div className="text-sm font-semibold text-rose-200">
                 {busy === 'cut' ? 'Updating Need...' : '2. Trigger Mid-Route Shelter Cut'}
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-zinc-400">
                 Another NGO drops supplies mid-route — flags active driver for Reroute / Split.
               </div>
             </div>
@@ -252,7 +266,7 @@ export function DemoLabDrawer({
               <div className="text-sm font-semibold text-sky-200">
                 {busy === 'gps' ? 'Sending Ping...' : '3. Move Active Volunteer GPS (+30%)'}
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-zinc-400">
                 Writes a live coordinate breadcrumb to DynamoDB GPS telemetry store.
               </div>
             </div>
@@ -272,14 +286,14 @@ export function DemoLabDrawer({
                 );
               })
             }
-            className="w-full flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-800/70 p-3 text-left hover:bg-slate-800 disabled:opacity-50"
+            className="w-full flex items-start gap-3 rounded-xl border border-white/10 bg-zinc-800/70 p-3 text-left hover:bg-zinc-800 disabled:opacity-50"
           >
-            <Clock className="h-5 w-5 text-slate-300 shrink-0 mt-0.5" />
+            <Clock className="h-5 w-5 text-zinc-300 shrink-0 mt-0.5" />
             <div>
-              <div className="text-sm font-semibold text-slate-200">
+              <div className="text-sm font-semibold text-zinc-200">
                 4. Expire Pending Claim Leases Now
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-zinc-400">
                 Demonstrates auto-releasing ghost/abandoned reservations back to hubs.
               </div>
             </div>
@@ -295,7 +309,7 @@ export function DemoLabDrawer({
                 onToast('Demo scenario reset to fresh Delhi NCR state.', 'ok');
               })
             }
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950 py-2.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            className="w-full flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-950 py-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Demo Scenario
