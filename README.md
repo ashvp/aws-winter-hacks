@@ -1,55 +1,78 @@
 # Blanket Run
 
-**Turn donated blankets and jackets into accurate, trackable winter deliveries.**
+**Turn donated blankets and jackets into accurate, equitable, trackable winter deliveries.**
 
-Built for **AWS Winter Hacks (WeMakeDevs × AWS Builder Center)**.
+Built for **AWS Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
+
+## Live Deployment
+
+| Service | Live URL |
+|---|---|
+| **Mobile-First PWA (AWS Amplify Gen 3)** | https://aws-winter-hacks-0kkmur.amplify.app |
+| **Public Impact Dashboard** | https://aws-winter-hacks-0kkmur.amplify.app/#/impact |
+| **API Health Check** | https://pz3xz2rpj9.execute-api.ap-south-1.amazonaws.com/api/health |
+| **Live Data Integrity Proof** | https://pz3xz2rpj9.execute-api.ap-south-1.amazonaws.com/api/integrity |
 
 ## Why Blanket Run?
 
 | Real-World Pain Point | Solution |
 |---|---|
-| **Two volunteers claim the same bundle** | Atomic PostgreSQL row-level locking (`SELECT ... FOR UPDATE`) + optimistic `version` checks + `x-idempotency-key` deduplication. Losers get **HTTP 409 Conflict** with instant 1-tap alternative bundles. |
-| **Abandoned / ghost pickups freeze stock** | Time-bounded claim **pickup leases** (default 30 min) with live countdowns; expired leases auto-release stock back to `AVAILABLE` via periodic sweeper / EventBridge schedule. |
-| **Shelter needs change mid-route** | Reducing or cancelling a request automatically flags affected `IN_TRANSIT` runs as `REROUTE_NEEDED`. Volunteers get nearby shelters ranked from their **live phone GPS** with 1-tap **Redirect**, **Split Delivery**, or **Return to Hub**. |
-| **Inventory drift & unverified handoffs** | **QR-tagged bundles** (`BR:BNDL-101`) + **Shelter Door QRs** (`BR:SHL-YAMUNA`) create an end-to-end chain of custody (`PACKED → CLAIMED → PICKUP_SCANNED → DELIVERY_SCANNED`). |
-| **Volunteers are on phones, not laptops** | Mobile-first installable **PWA** hosted on **AWS Amplify** with bottom nav, camera QR scanner, printable QR labels, and battery-throttled live GPS tracking (`≥ 40m` or `15s`, auto-stops on delivery). |
+| **Multiple volunteers claim the same bundle** | Atomic PostgreSQL row-level locking (`SELECT ... FOR UPDATE`) + optimistic `version` checks + `x-idempotency-key` deduplication. Built-in **20-way race simulator** proves **1 winner, 19 HTTP 409 blocks, 0 oversold**. |
+| **Abandoned pickups freeze winter stock** | Time-bounded pickup **leases** (default 30 min) with live countdowns; expired leases auto-release stock to `AVAILABLE` via **EventBridge** (5-min sweep). |
+| **Shelter needs change mid-route** | Reducing or cancelling a request auto-flags active runs `REROUTE_NEEDED`. **Floyd-Warshall APSP (`O(V³)`) + 2-opt** routing ranks alternatives from **live phone GPS** with `0 km detour` detection and **FairShare equity weighting** so underserved shelters (`0%` covered) aren't starved. |
+| **Stuck or unresponsive deliveries** | Shelters and hubs can tap **Report overdue** inside the Update Need modal to reopen unmet demand, release the bundle cleanly, and log an immutable `OVERDUE_REPORTED` custody event. |
+| **Inventory drift & unverified handoffs** | **QR-tagged bundles** (`BR:BNDL-101` / `B101`) + **Shelter Door QRs** (`BR:SHL-YAMUNA`) verify pickups (with variance reconciliation), full/split drops, batch stop drops, and celebratory **Delivery Confirmed** receipts. |
+| **Field usability, language & weak signal** | Calm minimalist **Rule-of-4** mobile PWA with **5-tab bottom nav**, **distance filter** (`All / ≤ 5 km / ≤ 10 km`), **English / Tamil (`தமிழ்`) / Hindi (`हिन्दी`)** across every screen & modal, WCAG AA dialog/keyboard accessibility, and an **offline / retry** banner. |
+| **Weather-aware urgency** | Live **Open-Meteo** overnight low temperatures (`°C tonight`) surface cold-wave alerts directly on shelter cards. |
 
-## AWS Hybrid Architecture (Option A)
+## AWS Hybrid Architecture
 
 ```mermaid
 flowchart LR
-  Phone["Volunteer / Hub / Shelter Phone (PWA)"] -->|HTTPS| Amplify["AWS Amplify Hosting"]
+  Phone["Volunteer / Hub / Shelter Phone (PWA)"] -->|HTTPS| Amplify["AWS Amplify Gen 3 Hosting"]
   Phone -->|REST + QR + GPS| APIGW["API Gateway (HTTP API)"]
-  APIGW --> Lambda["AWS Lambda (Node.js 22)"]
+  APIGW --> Lambda["AWS Lambda (Node.js 22 · Blue-Green)"]
+  CD["CodeDeploy + PreTraffic Hook + CloudWatch Alarms"] -.-> Lambda
   EB["EventBridge (5-min Lease Sweep)"] --> Lambda
-  Lambda -->|"ACID Inventory, Atomic Claims, Custody Ledger"| RDS["Amazon RDS PostgreSQL (+ PostGIS)"]
+  Lambda -->|"ACID Inventory, Atomic Claims, Custody Ledger"| RDS["Amazon RDS PostgreSQL"]
   Lambda -->|"High-Frequency GPS Breadcrumbs + TTL"| DDB["Amazon DynamoDB"]
   Lambda -->|"Turn-by-Turn Geo Routes"| Loc["Amazon Location Service (Maps + Routes)"]
   Phone -->|"MapLibre GL Vector Tiles"| Loc
 ```
 
-- **Amazon RDS PostgreSQL**: System of record for hubs, QR bundles, shelter requests, atomic claims, custody audit log, and geospatial distance ranking.
-- **Amazon DynamoDB (TTL enabled)**: Absorbs frequent live volunteer GPS pings (`RUN#<claimId>` breadcrumbs with 24h TTL + `ACTIVE#RUNS` latest positions with 6h TTL).
-- **Amazon Location Service (Maps + Geo Routes)**: Renders dark vector maps in MapLibre GL and computes street-following multi-stop turn-by-turn navigation (`Car` / `Scooter` / `Pedestrian`) with hands-free Web Speech voice guidance (gracefully falls back to our **Floyd-Warshall** road corridor navigator locally when no AWS key is set).
-- **AWS Lambda + HTTP API Gateway + EventBridge**: Serverless compute handling API requests and scheduled lease-expiry sweeps.
-- **AWS Amplify**: Hosts the mobile-first PWA over HTTPS (required for phone camera QR scanning and live geolocation).
+- **Amazon RDS PostgreSQL**: System of record for hubs, QR bundles, shelter requests, atomic claims, custody audit log, and invariant checks (`/api/integrity`).
+- **Amazon DynamoDB (TTL enabled)**: Absorbs high-frequency live volunteer GPS pings (`RUN#<claimId>` breadcrumbs with 24h TTL + `ACTIVE#RUNS` latest positions with 6h TTL).
+- **Amazon Location Service (v2 Maps + Geo Routes)**: Renders dark vector maps in **MapLibre GL** and computes street-following multi-stop turn-by-turn navigation (`Car` / `Scooter` / `Walking`) with hands-free Web Speech voice guidance (gracefully falls back to **Floyd-Warshall** corridor routing locally when no AWS key is set).
+- **AWS Lambda + HTTP API Gateway + CodeDeploy + CloudWatch Alarms**: Blue-Green/canary deployments gated by `PreTrafficSmokeFunction` with automated CloudWatch error & latency alarms.
+- **AWS EventBridge**: Scheduled 5-minute lease-expiry sweep releasing abandoned pickups back to `AVAILABLE`.
+- **AWS Amplify Gen 3 (`amplify.jsonc`)**: Hosts the mobile-first PWA over HTTPS (required for phone camera QR scanning and live geolocation).
+
+## 2-Minute Judge Demo Script
+
+1. **Public Impact & Integrity (`#/impact`):** Show live delivered count and `Integrity verified` badge (backed by SQL invariant checks at `/api/integrity`).
+2. **20-Way Atomic Race (`Demo Lab` → button 1):** Fire 20 volunteers at the same bundle simultaneously → **1 WON (`201`), 19 BLOCKED (`409`), 0 oversold**.
+3. **Live City Autopilot (`Demo Lab` → button 0):** Switch to the **Map** tab and watch autonomous volunteers glide along real Amazon Location roads, pack QR bundles, surge demand, and deliver (cost-safe, auto-stops after 3 min).
+4. **Mid-Route Cut & FairShare Reroute (`Demo Lab` → button 2):** Cut a shelter's need mid-route → open **Reroute** to inspect **Floyd-Warshall** detour distances + **FairShare** equity priority, then tap **Auto-fix** or **Split Delivery**.
+5. **QR Handoff & Multilingual Field UX:** Switch language (**EN / தமிழ் / हिन्दी**), open **Scan** to verify a bundle or Door QR (showing the **Delivery Confirmed** receipt), or tap **`?`** for the 3-step Quick Guide.
 
 ## Project Structure
 
-```
+```text
 packages/shared/   # Shared TypeScript types & geo helpers (haversineKm, ETA)
-backend/           # AWS Lambda handler, unified router, PostgreSQL & DynamoDB layers
+backend/           # AWS Lambda handler, unified router, preTraffic hook, PostgreSQL & DynamoDB layers
   src/db/          # pgClient (RDS pg.Pool or local PGlite), gpsStore (DynamoDB or local mock)
-  src/services/    # Atomic claiming, mid-route rerouting, QR lookup, Demo Lab helpers
-  src/__tests__/   # Vitest integration tests covering races, QR variance, GPS & reroutes
-frontend/          # Mobile-first React + Vite + Tailwind PWA (Leaflet map, QR gen & scanner)
-infra/             # AWS SAM template (template.yaml) & Amplify spec (amplify.yml)
-docker-compose.yml # Optional local PostGIS 16 + DynamoDB Local
+  src/services/    # Atomic claims, FairShare + Floyd-Warshall routing, QR, weather, impact & autopilot
+  src/__tests__/   # 19 Vitest integration tests (20-way race, overdue safety net, FairShare, integrity)
+frontend/          # Mobile-first React + Vite + Tailwind PWA (MapLibre GL, QR gen & scanner, EN/TA/HI)
+  src/__tests__/   # Vitest i18n parity & formatting tests
+infra/             # AWS SAM template (template.yaml) with CodeDeploy Blue-Green & CloudWatch alarms
+.github/workflows/ # GitHub Actions CI (test + build + zero-node_modules Lambda check) & deploy
+amplify.jsonc      # AWS Amplify Gen 3 hosting configuration
 ```
 
 ## Quick Start (Zero Docker Required)
 
-By default, running locally uses **embedded real PostgreSQL (`@electric-sql/pglite`)** persisted in `.data/pgdata` and a **DynamoDB-compatible local GPS store** persisted in `.data/gps-store.json`.
+Locally, the backend runs **embedded real PostgreSQL (`@electric-sql/pglite`)** in `.data/pgdata` and a **DynamoDB-compatible local GPS store** in `.data/gps-store.json`.
 
 ```bash
 npm install
@@ -59,58 +82,27 @@ npm run dev
 - **Mobile-first PWA**: `http://localhost:5173`
 - **API Server**: `http://localhost:4000` (health check: `GET /api/health`)
 
-### Optional: Run with Real Local Postgres (PostGIS) + DynamoDB Local
+## Tests & Production Build
 
 ```bash
-docker compose up -d
+npm test         # Runs 19 backend integration tests + 2 frontend i18n tests
+npm run build    # Builds @blanket-run/shared, backend Lambda bundles, and frontend PWA dist
 ```
-
-Then set environment variables before running the backend:
-
-```powershell
-$env:DATABASE_URL="postgresql://postgres:postgrespassword@localhost:5432/blanketrun"
-$env:GPS_TABLE_NAME="blanket-run-gps"
-$env:DYNAMODB_ENDPOINT="http://localhost:8000"
-npm run dev
-```
-
-## Running Tests & Production Build
-
-```bash
-npm test         # Runs concurrency, QR variance, lease expiry, GPS & reroute integration tests
-npm run build    # Builds @blanket-run/shared, backend Lambda bundle, and frontend PWA dist
-```
-
-## Demo Lab (Built Into the App)
-
-Tap **Demo Lab** in the top bar to demonstrate every hard problem in under 2 minutes:
-1. **Simulate Simultaneous Double-Claim** — fires Aarav & Priya claiming the exact same bundle simultaneously → 1 succeeds (`201`), 1 is blocked (`409 Conflict`) with suggested alternatives.
-2. **Trigger Mid-Route Shelter Cut** — cuts Yamuna Pushta's remaining need below what Aarav is carrying → triggers `REROUTE_NEEDED` alert with GPS-ranked redirect & split options.
-3. **Move Active Volunteer GPS (+30%)** — writes a real GPS ping into the DynamoDB telemetry store and moves the pin/trail on the live map.
-4. **Expire Pending Claim Leases Now** — releases `RESERVED` claims back to `AVAILABLE`.
-5. **Reset Demo Scenario** — restores clean seeded Delhi NCR state anytime.
 
 ## Deploy to AWS
 
-1. **Provision RDS PostgreSQL** (e.g., `db.t4g.micro` Free Tier eligible) and note its connection URL.
-2. **Build the Lambda bundle**:
+1. **Provision RDS PostgreSQL** (e.g., `db.t4g.micro` Free Tier eligible).
+2. **Build all packages & Lambda bundles**:
    ```bash
    npm run build
    ```
-3. **Deploy SAM stack** (`DynamoDB` + `Lambda` + `API Gateway` + `EventBridge` + `Amazon Location` IAM policy):
+3. **Package & deploy the SAM/CloudFormation stack (`ap-south-1`)**:
    ```bash
-   cd infra
-   sam deploy --guided --parameter-overrides DatabaseUrl="postgresql://..." AwsLocationApiKey="your-location-api-key"
+   aws cloudformation package --template-file infra/template.yaml --s3-bucket <your-deploy-bucket> --output-template-file infra/packaged.yaml --region ap-south-1
+   aws cloudformation deploy --template-file infra/packaged.yaml --stack-name blanket-run --region ap-south-1 --capabilities CAPABILITY_IAM --parameter-overrides DatabaseUrl="postgresql://..." AwsLocationApiKey="<key>"
    ```
-   *(To create an API key, open **Amazon Location Service → API keys** in the AWS Console and allow `geo-maps:GetTile`, `geo-maps:GetStyleDescriptor`, and `geo-routes:CalculateRoutes`.)*
-4. **Connect repo to AWS Amplify Hosting** using `infra/amplify.yml`, set `VITE_API_BASE_URL` to the `ApiUrl` output from SAM, and deploy!
+4. **Host the PWA on AWS Amplify Gen 3** using the root `amplify.jsonc` (`output_directory: "frontend/dist"`, `spa_fallback: "/index.html"`) and set `VITE_API_BASE_URL` to the stack's `ApiUrl` output.
 
-## Verification Checklist
+## AI Assistance Disclosure
 
-- [x] Double-claim race condition strictly yields 1 winner + 1 HTTP `409 Conflict`
-- [x] Idempotent claim retries return original claim without duplicating
-- [x] QR pickup scan supports physical count variance reconciliation
-- [x] Mid-route shelter need reductions flag active runs `REROUTE_NEEDED`
-- [x] Reroute options rank nearby open shelters from live GPS coordinates
-- [x] Full & split delivery via either Bundle QR or Shelter Door QR
-- [x] Expired pickup leases auto-release stock back to `AVAILABLE`
+This project was developed with assistance from an AI coding assistant (**Antigravity**) for architecture planning, code generation, automated testing, accessibility/translation audits, AWS deployment automation, and documentation. All design decisions, reviews, AWS account provisioning, and final verification were directed and approved by the project author.
