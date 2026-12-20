@@ -14,7 +14,7 @@
     "dev:frontend": "npm run dev -w frontend",
     "build": "npm run build -w @blanket-run/shared && npm run build -w backend && npm run build -w frontend",
     "build:lambda": "npm run build:lambda -w backend",
-    "test": "npm test -w backend",
+    "test": "npm test -w backend && npm test -w frontend",
     "db:reset": "npm run db:reset -w backend"
   },
   "devDependencies": {

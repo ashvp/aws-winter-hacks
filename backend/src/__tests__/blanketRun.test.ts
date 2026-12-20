@@ -462,4 +462,50 @@ describe('Blanket Run hybrid backend', () => {
     const integrity = await runIntegrityCheck();
     expect(integrity.ok).toBe(true);
   });
+
+  it('includes FairShare fulfillment percentage and boost flags in reroute options', async () => {
+    const opts = await getRerouteOptions('clm-demo-1');
+    expect(opts.options.length).toBeGreaterThanOrEqual(1);
+    for (const opt of opts.options) {
+      expect(typeof opt.fulfillmentPct).toBe('number');
+      expect(opt.fulfillmentPct).toBeGreaterThanOrEqual(0);
+      expect(opt.fulfillmentPct).toBeLessThanOrEqual(100);
+      expect(typeof opt.fairShareBoost).toBe('boolean');
+      expect(opt.fairShareBoost).toBe(opt.fulfillmentPct! < 25);
+    }
+  });
+
+  it('reports an IN_TRANSIT claim overdue, releases stock cleanly, and keeps integrity ok', async () => {
+    const res = await handleRequest({
+      method: 'POST',
+      path: '/api/claims/clm-demo-1/report-overdue',
+      query: {},
+      headers: { 'x-user-id': 'shl-yamuna-mgr' },
+      body: { note: 'No arrival after 90 min' },
+    });
+    expect(res.statusCode).toBe(200);
+    const updated = JSON.parse(res.body);
+    expect(updated.status).toBe('RETURNED');
+    expect(await getLatestByRun('clm-demo-1')).toBeNull();
+
+    const integrityRes = await handleRequest({
+      method: 'GET',
+      path: '/api/integrity',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    expect(integrityRes.statusCode).toBe(200);
+    expect(JSON.parse(integrityRes.body).ok).toBe(true);
+
+    const eventsRes = await handleRequest({
+      method: 'GET',
+      path: '/api/events',
+      query: { limit: '10' },
+      headers: {},
+      body: undefined,
+    });
+    const events = JSON.parse(eventsRes.body).events as Array<{ eventType: string; message: string }>;
+    expect(events.some((e) => e.eventType === 'OVERDUE_REPORTED')).toBe(true);
+  });
 });
