@@ -62,14 +62,6 @@ All accounts enforce salted `scrypt` passwords + 6-digit TOTP codes (add the Bas
 
 *(Seeded active run `clm-demo-1` PINs: Pickup `4821` · Delivery `7394` — visible only to authorized hub/shelter/coordinator roles.)*
 
-## 2-Minute Judge Demo Script
-
-1. **Public Impact & Integrity (`#/impact`):** Show live delivered count and `Integrity verified` badge (backed by SQL invariant checks at `/api/integrity`).
-2. **20-Way Atomic Race (`Demo Lab` → button 1):** Fire 20 volunteers at the same bundle simultaneously → **1 WON (`201`), 19 BLOCKED (`409`), 0 oversold**.
-3. **Live City Autopilot (`Demo Lab` → button 0):** Switch to the **Map** tab and watch autonomous volunteers glide along real Amazon Location roads, pack QR bundles, surge demand, and deliver (cost-safe, auto-stops after 3 min).
-4. **Mid-Route Cut & FairShare Reroute (`Demo Lab` → button 2):** Cut a shelter's need mid-route → open **Reroute** to inspect **Floyd-Warshall** detour distances + **FairShare** equity priority, then tap **Auto-fix** or **Split Delivery**.
-5. **QR Handoff & Multilingual Field UX:** Switch language (**EN / தமிழ் / हिन्दी**), open **Scan** to verify a bundle or Door QR (showing the **Delivery Confirmed** receipt), or tap **`?`** for the 3-step Quick Guide.
-
 ## Project Structure
 
 ```text
@@ -120,4 +112,4 @@ npm run build    # Builds @blanket-run/shared, backend Lambda bundles, and front
 
 ## AI Assistance Disclosure
 
-This project was developed with assistance from an AI coding assistant (**Antigravity**) for architecture planning, code generation, automated testing, accessibility/translation audits, AWS deployment automation, and documentation. All design decisions, reviews, AWS account provisioning, and final verification were directed and approved by the project author.
+This project was developed with assistance from an AI coding assistant (**Antigravity**) for code generation, translation audits and documentation. All architectural and design decisions, reviews, AWS account and infrastructure provisioning, and final verification were directed and approved by the project author.
