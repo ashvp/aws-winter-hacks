@@ -15,6 +15,7 @@ import type {
   Bundle,
   Claim,
   ConflictPayload,
+  DispatchRecommendation,
   GpsPing,
   RoutingGraphInfo,
   ShelterWithRequests,
@@ -24,6 +25,7 @@ import type {
 import { formatDistance, haversineKm, totalItems } from '@blanket-run/shared';
 import { ConflictApiError, api } from '../api';
 import { StatusBadge, formatItemsSummary } from '../components/Badges';
+import { DispatchPlannerModal } from '../components/DispatchPlannerModal';
 import { useLang } from '../translations';
 
 interface RunsPageProps {
@@ -107,6 +109,7 @@ export function RunsPage({
   );
   const [showAllActive, setShowAllActive] = useState(false);
   const [showAllAvail, setShowAllAvail] = useState(false);
+  const [showPlanner, setShowPlanner] = useState(false);
   const [maxDistKm, setMaxDistKm] = useState<number | null>(null);
   const [selectedReqByBundle, setSelectedReqByBundle] = useState<Record<string, string>>({});
   const [tripCartIds, setTripCartIds] = useState<string[]>([]);
@@ -485,24 +488,33 @@ export function RunsPage({
       {mode === 'available' && (
         <div className="space-y-3">
           {availableBundles.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {[
-                { label: t('All distances'), value: null },
-                { label: t('Within 5 km'), value: 5 },
-                { label: t('Within 10 km'), value: 10 },
-              ].map((opt) => (
-                <button
-                  key={String(opt.value)}
-                  onClick={() => setMaxDistKm(opt.value)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
-                    maxDistKm === opt.value
-                      ? 'bg-zinc-100 text-zinc-950'
-                      : 'border border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {[
+                  { label: t('All distances'), value: null },
+                  { label: t('Within 5 km'), value: 5 },
+                  { label: t('Within 10 km'), value: 10 },
+                ].map((opt) => (
+                  <button
+                    key={String(opt.value)}
+                    onClick={() => setMaxDistKm(opt.value)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
+                      maxDistKm === opt.value
+                        ? 'bg-zinc-100 text-zinc-950'
+                        : 'border border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setShowPlanner(true)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+              >
+                <Sparkles className="h-3 w-3" />
+                {t('Suggested Plan')}
+              </button>
             </div>
           )}
 
@@ -615,6 +627,18 @@ export function RunsPage({
             {busyId === 'BATCH' ? t('Claiming...') : `${tripCartIds.length} · ${t('Claim to Trip')}`}
           </button>
         </div>
+      )}
+
+      {showPlanner && (
+        <DispatchPlannerModal
+          onClose={() => setShowPlanner(false)}
+          onClaimRecommendation={async (rec: DispatchRecommendation) => {
+            const targetBundle = bundles.find((b) => b.id === rec.bundleId);
+            if (targetBundle) {
+              await handleClaim(targetBundle, rec.requestId);
+            }
+          }}
+        />
       )}
     </div>
   );

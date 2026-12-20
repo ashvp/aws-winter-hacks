@@ -13,6 +13,7 @@ import {
 import type { Bundle, Claim, QrScanResult, ShelterWithRequests, UserProfile } from '@blanket-run/shared';
 import { totalItems } from '@blanket-run/shared';
 import { api } from '../api';
+import { enqueueOfflineAction } from '../offlineQueue';
 import { ItemPills, StatusBadge, formatRelativeTime } from './Badges';
 import { useDialogA11y } from './useDialogA11y';
 import { useLang } from '../translations';
@@ -63,6 +64,8 @@ export function QrScannerModal({
 
   // Claim from QR scan state
   const [claimTargetReqId, setClaimTargetReqId] = useState('');
+  const [proofAttached, setProofAttached] = useState(false);
+  const [proofBusy, setProofBusy] = useState(false);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const readerId = 'blanket-run-qr-reader';
@@ -140,6 +143,31 @@ export function QrScannerModal({
       );
     });
 
+  const handleProofFile = async (file: File | null) => {
+    if (!file || !initialClaim) return;
+    setProofBusy(true);
+    setError(null);
+    try {
+      const kind = initialMode === 'pickup' ? 'PICKUP' : 'DELIVERY';
+      const contentType = file.type || 'image/jpeg';
+      const presigned = await api.getProofUploadUrl(initialClaim.id, kind, contentType);
+      if (presigned.uploadUrl) {
+        await fetch(presigned.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': contentType },
+          body: file,
+        });
+      }
+      await api.recordClaimProof(initialClaim.id, kind, presigned.storageKey, contentType);
+      setProofAttached(true);
+      onToast(t('Photo proof attached'), 'ok');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Photo upload failed');
+    } finally {
+      setProofBusy(false);
+    }
+  };
+
   const handleCodeSubmit = async (codeOverride?: string) => {
     const code = (codeOverride ?? manualCode).trim();
     if (!code) return;
@@ -149,15 +177,33 @@ export function QrScannerModal({
     try {
       if (initialMode === 'pickup' && initialClaim) {
         const coords = await getCurrentCoords();
-        await api.pickupClaim(currentUser.id, initialClaim.id, {
+        const payload = {
           qrCode: code,
           actualBlankets,
           actualAdultJackets: actualAdult,
           actualKidsJackets: actualKids,
           ...coords,
-        });
-        await onRefresh();
-        onToast(`Picked up ${initialClaim.bundleShortCode}! Live GPS tracking started.`, 'ok');
+        };
+        const idemKey = crypto.randomUUID();
+        try {
+          if (!navigator.onLine) throw new TypeError('offline');
+          await api.pickupClaim(currentUser.id, initialClaim.id, payload, idemKey);
+          await onRefresh();
+          onToast(`Picked up ${initialClaim.bundleShortCode}! Live GPS tracking started.`, 'ok');
+        } catch (err) {
+          if (!navigator.onLine || err instanceof TypeError) {
+            await enqueueOfflineAction({
+              path: `/api/claims/${initialClaim.id}/pickup`,
+              method: 'POST',
+              body: payload,
+              idempotencyKey: idemKey,
+              label: `Pickup ${initialClaim.bundleShortCode}`,
+            });
+            onToast(t('Saved offline — will sync automatically'), 'warn');
+          } else {
+            throw err;
+          }
+        }
         onClose();
         return;
       }
@@ -168,33 +214,52 @@ export function QrScannerModal({
           delBlankets < initialClaim.carry.blankets ||
           delAdult < initialClaim.carry.adultJackets ||
           delKids < initialClaim.carry.kidsJackets;
-        await api.deliverClaim(currentUser.id, initialClaim.id, {
+        const payload = {
           qrCode: code,
           deliveredBlankets: delBlankets,
           deliveredAdultJackets: delAdult,
           deliveredKidsJackets: delKids,
           nextTargetRequestId: isSplit ? nextTargetReqId : undefined,
           ...coords,
-        });
-        await onRefresh();
-        onToast(
-          isSplit
-            ? `Split delivery logged! Continuing with remaining items.`
-            : `Delivery QR verified for ${initialClaim.bundleShortCode}! GPS stopped.`,
-          'ok'
-        );
-        if (!isSplit && onDelivered) {
-          onDelivered({
-            bundleShortCode: initialClaim.bundleShortCode || 'Bundle',
-            shelterName: initialClaim.targetShelterName || 'Shelter',
-            items: {
-              blankets: delBlankets,
-              adultJackets: delAdult,
-              kidsJackets: delKids,
-            },
-            qrCode: code,
-            deliveredAt: new Date().toISOString(),
-          });
+        };
+        const idemKey = crypto.randomUUID();
+        try {
+          if (!navigator.onLine) throw new TypeError('offline');
+          await api.deliverClaim(currentUser.id, initialClaim.id, payload, idemKey);
+          await onRefresh();
+          onToast(
+            isSplit
+              ? `Split delivery logged! Continuing with remaining items.`
+              : `Delivery QR verified for ${initialClaim.bundleShortCode}! GPS stopped.`,
+            'ok'
+          );
+          if (!isSplit && onDelivered) {
+            onDelivered({
+              bundleShortCode: initialClaim.bundleShortCode || 'Bundle',
+              shelterName: initialClaim.targetShelterName || 'Shelter',
+              items: {
+                blankets: delBlankets,
+                adultJackets: delAdult,
+                kidsJackets: delKids,
+              },
+              qrCode: code,
+              deliveredAt: new Date().toISOString(),
+              photoProofAttached: proofAttached,
+            });
+          }
+        } catch (err) {
+          if (!navigator.onLine || err instanceof TypeError) {
+            await enqueueOfflineAction({
+              path: `/api/claims/${initialClaim.id}/deliver`,
+              method: 'POST',
+              body: payload,
+              idempotencyKey: idemKey,
+              label: `Deliver ${initialClaim.bundleShortCode}`,
+            });
+            onToast(t('Saved offline — will sync automatically'), 'warn');
+          } else {
+            throw err;
+          }
         }
         onClose();
         return;
@@ -458,7 +523,11 @@ export function QrScannerModal({
               <input
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
-                placeholder={t('Type B101 or BR:SHL-YAMUNA')}
+                placeholder={
+                  initialMode === 'lookup'
+                    ? t('Type B101 or BR:SHL-YAMUNA')
+                    : 'B101, Door QR, or 4-digit PIN'
+                }
                 aria-label="Bundle or shelter QR code"
                 className="w-full rounded-xl border border-white/10 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
               />
@@ -471,6 +540,28 @@ export function QrScannerModal({
               {busy ? '...' : initialMode === 'lookup' ? t('Lookup') : t('Verify')}
             </button>
           </form>
+
+          {/* Optional photo proof upload on pickup/delivery */}
+          {(initialMode === 'pickup' || initialMode === 'deliver') && initialClaim && (
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-300 hover:border-amber-400/50 hover:text-white">
+              <Camera className="h-3.5 w-3.5 text-amber-400" />
+              <span>
+                {proofBusy
+                  ? 'Uploading...'
+                  : proofAttached
+                    ? t('Photo proof attached')
+                    : t('Attach photo proof')}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={proofBusy}
+                className="hidden"
+                onChange={(e) => handleProofFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+          )}
 
           {/* 1-tap demo QR simulation chips */}
           <div>

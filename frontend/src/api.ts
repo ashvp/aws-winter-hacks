@@ -1,25 +1,51 @@
 import type {
+  AuthSession,
   AutopilotTickResult,
   BatchClaimResponse,
   Bundle,
   Claim,
   ConflictPayload,
   DashboardSnapshot,
+  DispatchPlanResponse,
   GpsPing,
   ImpactStats,
   IntegrityReport,
   NavigationRoute,
   NavigationTravelMode,
+  ProofUploadResponse,
   QrScanResult,
   RaceSimulationResult,
   RequestStatus,
   RerouteOption,
   RerouteOptionsResponse,
   ShelterRequest,
+  TotpSetupPayload,
   Urgency,
+  UserProfile,
+  UserRole,
 } from '@blanket-run/shared';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+const TOKEN_KEY = 'br_auth_token';
+
+export function getStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -51,7 +77,12 @@ async function request<T>(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (options.userId) headers['x-user-id'] = options.userId;
+  const token = getStoredToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  } else if (options.userId && import.meta.env.DEV) {
+    headers['x-user-id'] = options.userId;
+  }
   if (options.idempotencyKey) headers['x-idempotency-key'] = options.idempotencyKey;
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -71,7 +102,51 @@ async function request<T>(
 }
 
 export const api = {
+  // Auth & RFC 6238 TOTP MFA
+  login: (username: string, password: string, totpCode?: string) =>
+    request<AuthSession>('/api/auth/login', {
+      method: 'POST',
+      body: { username, password, totpCode },
+    }),
+
+  register: (payload: {
+    name: string;
+    username: string;
+    password: string;
+    role: Exclude<UserRole, 'COORDINATOR'>;
+    phone?: string;
+    zone?: string;
+  }) =>
+    request<{ session: AuthSession; totp: TotpSetupPayload }>('/api/auth/register', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  me: () => request<{ user: UserProfile }>('/api/auth/me'),
+
+  getTotpSetup: () => request<TotpSetupPayload>('/api/auth/totp/setup'),
+
+  verifyTotpEnrollment: (code: string) =>
+    request<AuthSession>('/api/auth/totp/verify', { method: 'POST', body: { code } }),
+
+  replayQueuedAction: (path: string, method: 'POST' | 'PATCH', body: unknown, idempotencyKey: string) =>
+    request<unknown>(path, { method, body, idempotencyKey }),
+
   bootstrap: (userId?: string) => request<DashboardSnapshot>('/api/bootstrap', { userId }),
+
+  getDispatchPlan: () => request<DispatchPlanResponse>('/api/dispatch/plan'),
+
+  getProofUploadUrl: (claimId: string, kind: 'PICKUP' | 'DELIVERY', contentType = 'image/jpeg') =>
+    request<ProofUploadResponse>('/api/proof/upload-url', {
+      method: 'POST',
+      body: { claimId, kind, contentType },
+    }),
+
+  recordClaimProof: (claimId: string, kind: 'PICKUP' | 'DELIVERY', storageKey: string, contentType = 'image/jpeg') =>
+    request<{ id: string; claimId: string; storageKey: string; proofUrl: string }>(
+      `/api/claims/${claimId}/proof`,
+      { method: 'POST', body: { kind, storageKey, contentType } }
+    ),
 
   createBundle: (
     userId: string,
@@ -82,7 +157,13 @@ export const api = {
       kidsJackets: number;
       conditionNote?: string;
     }
-  ) => request<Bundle>('/api/bundles', { method: 'POST', userId, body: payload }),
+  ) =>
+    request<Bundle>('/api/bundles', {
+      method: 'POST',
+      userId,
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+    }),
 
   recountBundle: (
     userId: string,
@@ -93,7 +174,13 @@ export const api = {
       kidsJackets: number;
       conditionNote?: string;
     }
-  ) => request<Bundle>(`/api/bundles/${bundleId}/recount`, { method: 'PATCH', userId, body: payload }),
+  ) =>
+    request<Bundle>(`/api/bundles/${bundleId}/recount`, {
+      method: 'PATCH',
+      userId,
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+    }),
 
   scanQr: (userId: string, code: string) =>
     request<QrScanResult>('/api/qr/scan', { method: 'POST', userId, body: { code } }),
@@ -108,7 +195,13 @@ export const api = {
       kidsJackets: number;
       note?: string;
     }
-  ) => request<ShelterRequest>('/api/shelter-requests', { method: 'POST', userId, body: payload }),
+  ) =>
+    request<ShelterRequest>('/api/shelter-requests', {
+      method: 'POST',
+      userId,
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+    }),
 
   updateShelterRequest: (
     userId: string,
@@ -124,7 +217,12 @@ export const api = {
   ) =>
     request<{ request: ShelterRequest; flaggedClaimIds: string[] }>(
       `/api/shelter-requests/${requestId}`,
-      { method: 'PATCH', userId, body: payload }
+      {
+        method: 'PATCH',
+        userId,
+        idempotencyKey: crypto.randomUUID(),
+        body: payload,
+      }
     ),
 
   createClaim: (
@@ -157,6 +255,7 @@ export const api = {
     request<{ deliveredCount: number; claims: Claim[] }>('/api/claims/deliver-stop', {
       method: 'POST',
       userId,
+      idempotencyKey: crypto.randomUUID(),
       body: payload,
     }),
 
@@ -164,6 +263,7 @@ export const api = {
     request<{ claim: Claim; selectedOption: RerouteOption }>(`/api/claims/${claimId}/auto-reroute`, {
       method: 'POST',
       userId,
+      idempotencyKey: crypto.randomUUID(),
     }),
 
   sendVehicleGpsPing: (
@@ -192,8 +292,15 @@ export const api = {
       actualKidsJackets?: number;
       lat?: number;
       lng?: number;
-    }
-  ) => request<Claim>(`/api/claims/${claimId}/pickup`, { method: 'POST', userId, body: payload }),
+    },
+    idempotencyKey?: string
+  ) =>
+    request<Claim>(`/api/claims/${claimId}/pickup`, {
+      method: 'POST',
+      userId,
+      idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      body: payload,
+    }),
 
   deliverClaim: (
     userId: string,
@@ -206,8 +313,15 @@ export const api = {
       nextTargetRequestId?: string;
       lat?: number;
       lng?: number;
-    }
-  ) => request<Claim>(`/api/claims/${claimId}/deliver`, { method: 'POST', userId, body: payload }),
+    },
+    idempotencyKey?: string
+  ) =>
+    request<Claim>(`/api/claims/${claimId}/deliver`, {
+      method: 'POST',
+      userId,
+      idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      body: payload,
+    }),
 
   cancelClaim: (userId: string, claimId: string) =>
     request<Claim>(`/api/claims/${claimId}/cancel`, { method: 'POST', userId }),
@@ -216,6 +330,7 @@ export const api = {
     request<Claim>(`/api/claims/${claimId}/report-overdue`, {
       method: 'POST',
       userId,
+      idempotencyKey: crypto.randomUUID(),
       body: note ? { note } : {},
     }),
 
@@ -226,7 +341,13 @@ export const api = {
     userId: string,
     claimId: string,
     payload: { action: 'REDIRECT' | 'RETURN'; newTargetRequestId?: string }
-  ) => request<Claim>(`/api/claims/${claimId}/reroute`, { method: 'POST', userId, body: payload }),
+  ) =>
+    request<Claim>(`/api/claims/${claimId}/reroute`, {
+      method: 'POST',
+      userId,
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+    }),
 
   sendGpsPing: (
     userId: string,

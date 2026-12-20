@@ -1,4 +1,4 @@
-import { CheckCircle2, QrCode, X } from 'lucide-react';
+import { CheckCircle2, Printer, QrCode, X } from 'lucide-react';
 import type { ItemCounts } from '@blanket-run/shared';
 import { formatItemsSummary } from './Badges';
 import { useDialogA11y } from './useDialogA11y';
@@ -10,6 +10,7 @@ export interface DeliveryReceipt {
   items: ItemCounts;
   qrCode: string;
   deliveredAt: string;
+  photoProofAttached?: boolean;
 }
 
 interface DeliveryReceiptModalProps {
@@ -67,7 +68,7 @@ export function DeliveryReceiptModal({
           </button>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-4 space-y-2 text-center">
+        <div className="printable-qr rounded-xl border border-white/10 bg-zinc-950/70 p-4 space-y-2 text-center">
           <div className="text-lg font-semibold text-emerald-300">
             {formatItemsSummary(receipt.items, t)}
           </div>
@@ -77,9 +78,20 @@ export function DeliveryReceiptModal({
             <span>·</span>
             <span className="tabular-nums">{timeLabel}</span>
           </div>
+          {receipt.photoProofAttached && (
+            <div className="text-[11px] text-sky-300">{t('Photo proof attached')}</div>
+          )}
         </div>
 
         <div className="flex gap-2">
+          <button
+            onClick={() => window.print()}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-zinc-800 px-3 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+            aria-label={t('Print')}
+          >
+            <Printer className="h-4 w-4" />
+            {t('Print')}
+          </button>
           <button
             onClick={onViewImpact}
             className="flex-1 min-h-[44px] rounded-xl border border-white/10 bg-zinc-800 px-3 py-2.5 text-sm font-medium text-zinc-100 hover:bg-zinc-700"

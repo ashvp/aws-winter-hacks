@@ -219,6 +219,28 @@ export const TRANSLATIONS: Record<Exclude<Lang, 'en'>, Record<string, string>> =
     'Scan Door QR to Complete': 'கதவு QR ஸ்கேன் செய்து முடி',
     'Scan the shelter door QR on arrival to confirm handoff and update public impact live.':
       'வந்ததும் தங்குமிட கதவு QR-ஐ ஸ்கேன் செய்து ஒப்படைப்பை உறுதிப்படுத்தவும்.',
+
+    // Auth, RBAC, TOTP, Offline Queue, Proof, PINs & Planner
+    'Sign In': 'உள்நுழைக',
+    'Sign Out': 'வெளியேறு',
+    Register: 'பதிவு செய்',
+    Username: 'பயனர் பெயர்',
+    Password: 'கடவுச்சொல்',
+    '6-digit TOTP': '6-இலக்க TOTP குறியீடு',
+    'TOTP MFA': 'TOTP பாதுகாப்பு',
+    Enabled: 'இயக்கப்பட்டது',
+    'Setup pending': 'அமைப்பு நிலுவையில்',
+    'Authenticator QR': 'அங்கீகார QR',
+    'Suggested Plan': 'பரிந்துரைத்த திட்டம்',
+    'Pickup PIN': 'எடுப்பு PIN',
+    'Delivery PIN': 'விநியோக PIN',
+    'Attach photo proof': 'புகைப்பட ஆதாரம் இணை',
+    'Photo proof attached': 'புகைப்பட ஆதாரம் இணைக்கப்பட்டது',
+    'Sync now': 'இப்போது ஒத்திசை',
+    'queued offline': 'ஆஃப்லைனில் சேமிக்கப்பட்டது',
+    'Saved offline — will sync automatically': 'ஆஃப்லைனில் சேமிக்கப்பட்டது — இணையம் வந்ததும் ஒத்திசையும்',
+    Print: 'அச்சிடு',
+    Coordinator: 'ஒருங்கிணைப்பாளர்',
   },
   hi: {
     // Nav & top bar
@@ -425,6 +447,28 @@ export const TRANSLATIONS: Record<Exclude<Lang, 'en'>, Record<string, string>> =
     'Scan Door QR to Complete': 'डोर QR स्कैन कर डिलीवरी पूरी करें',
     'Scan the shelter door QR on arrival to confirm handoff and update public impact live.':
       'पहुँचने पर आश्रय द्वार QR स्कैन करें ताकि डिलीवरी और प्रभाव लाइव अपडेट हों।',
+
+    // Auth, RBAC, TOTP, Offline Queue, Proof, PINs & Planner
+    'Sign In': 'साइन इन',
+    'Sign Out': 'साइन आउट',
+    Register: 'रजिस्टर करें',
+    Username: 'यूज़रनेम',
+    Password: 'पासवर्ड',
+    '6-digit TOTP': '6-अंकों का TOTP कोड',
+    'TOTP MFA': 'TOTP सुरक्षा',
+    Enabled: 'चालू है',
+    'Setup pending': 'सेटअप बाकी',
+    'Authenticator QR': 'ऑथेंटिकेटर QR',
+    'Suggested Plan': 'सुझाया गया प्लान',
+    'Pickup PIN': 'पिकअप PIN',
+    'Delivery PIN': 'डिलीवरी PIN',
+    'Attach photo proof': 'फ़ोटो सबूत जोड़ें',
+    'Photo proof attached': 'फ़ोटो सबूत जुड़ गया',
+    'Sync now': 'अभी सिंक करें',
+    'queued offline': 'ऑफ़लाइन कतार में',
+    'Saved offline — will sync automatically': 'ऑफ़लाइन सेव हुआ — नेट आने पर सिंक होगा',
+    Print: 'प्रिंट',
+    Coordinator: 'समन्वयक',
   },
 };
 

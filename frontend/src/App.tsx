@@ -8,6 +8,7 @@ import {
   Map as MapIcon,
   Package,
   QrCode,
+  ShieldCheck,
   Truck,
 } from 'lucide-react';
 import type {
@@ -16,9 +17,12 @@ import type {
   GpsPing,
   NavigationRoute,
   NavigationTravelMode,
+  UserProfile,
 } from '@blanket-run/shared';
 import { haversineKm } from '@blanket-run/shared';
-import { api } from './api';
+import { api, getStoredToken, setStoredToken } from './api';
+import { flushOfflineQueue, listOfflineActions } from './offlineQueue';
+import { AuthModal } from './components/AuthModal';
 import { DemoLabDrawer } from './components/DemoLabDrawer';
 import { DeliveryReceiptModal, type DeliveryReceipt } from './components/DeliveryReceiptModal';
 import { QrModal } from './components/QrModal';
@@ -44,6 +48,9 @@ export function App() {
   const { lang, cycleLang, t } = useLang();
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authUser, setAuthUser] = useState<UserProfile | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [queuedCount, setQueuedCount] = useState(0);
   const [userId, setUserId] = useState<string>('vol-aarav');
   const [tab, setTab] = useState<Tab>(() =>
     typeof window !== 'undefined' && window.location.hash === '#/impact' ? 'impact' : 'runs'
@@ -91,9 +98,40 @@ export function App() {
 
   const showToast = useCallback((msg: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
     setToast({ msg, tone });
+    if (tone === 'err' && /sign in required|401|auth/i.test(msg)) {
+      setShowAuthModal(true);
+    }
     setTimeout(() => {
       setToast((prev) => (prev?.msg === msg ? null : prev));
     }, 3200);
+  }, []);
+
+  const syncOfflineQueue = useCallback(async () => {
+    const res = await flushOfflineQueue(async (item) => {
+      await api.replayQueuedAction(item.path, item.method, item.body, item.idempotencyKey);
+    });
+    setQueuedCount(res.remaining);
+    if (res.synced > 0) {
+      showToast(`Synced ${res.synced} queued action(s).`, 'ok');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!getStoredToken()) return;
+    api
+      .me()
+      .then((res) => {
+        setAuthUser(res.user);
+        setUserId(res.user.id);
+      })
+      .catch(() => {
+        setStoredToken(null);
+        setAuthUser(null);
+      });
+  }, []);
+
+  useEffect(() => {
+    listOfflineActions().then((items) => setQueuedCount(items.length)).catch(() => undefined);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -128,7 +166,9 @@ export function App() {
   useEffect(() => {
     const onOnline = () => {
       setIsOffline(false);
-      refresh().catch(() => undefined);
+      syncOfflineQueue()
+        .then(() => refresh())
+        .catch(() => undefined);
     };
     const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
@@ -137,7 +177,7 @@ export function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [refresh]);
+  }, [refresh, syncOfflineQueue]);
 
   useEffect(() => {
     refresh().catch(() => undefined);
@@ -351,26 +391,20 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {data && (
-              <select
-                value={userId}
-                onChange={(e) => {
-                  setUserId(e.target.value);
-                  const picked = data.users.find((u) => u.id === e.target.value);
-                  if (picked?.role === 'HUB') setTab('hubs');
-                  else if (picked?.role === 'SHELTER') setTab('shelters');
-                  else setTab('runs');
-                }}
-                aria-label="Switch user"
-                className="rounded-lg border border-white/10 bg-zinc-900 px-2 py-1.5 text-xs font-medium text-zinc-100 focus:border-amber-500 focus:outline-none max-w-[116px] truncate"
-              >
-                {data.users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name.split(' ')[0]} · {u.role.toLowerCase()}
-                  </option>
-                ))}
-              </select>
-            )}
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition max-w-[132px] truncate ${
+                authUser
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                  : 'border-white/10 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+              }`}
+              aria-label={authUser ? `${authUser.name} (${authUser.role})` : t('Sign In')}
+            >
+              <ShieldCheck className={`h-3.5 w-3.5 shrink-0 ${authUser ? 'text-emerald-400' : 'text-zinc-400'}`} />
+              <span className="truncate">
+                {authUser ? authUser.name.split(' ')[0] : t('Sign In')}
+              </span>
+            </button>
             <button
               onClick={cycleLang}
               className="rounded-lg border border-white/10 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 transition"
@@ -425,8 +459,8 @@ export function App() {
         </div>
       </header>
 
-      {/* Quiet Offline / Sync Error Bar (only rendered when disconnected) */}
-      {(isOffline || syncError) && (
+      {/* Quiet Offline / Sync Error / Queued Actions Bar */}
+      {(isOffline || syncError || queuedCount > 0) && (
         <div
           role="status"
           aria-live="polite"
@@ -436,13 +470,21 @@ export function App() {
             <span>
               {isOffline
                 ? t('Offline — showing last saved data')
-                : t('Connection issue')}
+                : queuedCount > 0
+                  ? `${queuedCount} ${t('queued offline')}`
+                  : t('Connection issue')}
             </span>
             <button
-              onClick={() => refresh()}
+              onClick={() => {
+                if (queuedCount > 0 && !isOffline) {
+                  syncOfflineQueue().then(() => refresh()).catch(() => undefined);
+                } else {
+                  refresh();
+                }
+              }}
               className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/20"
             >
-              {t('Retry')}
+              {queuedCount > 0 && !isOffline ? t('Sync now') : t('Retry')}
             </button>
           </div>
         </div>
@@ -515,6 +557,7 @@ export function App() {
               currentUser={currentUser}
               collectionPoints={data.collectionPoints}
               bundles={data.bundles}
+              claims={data.claims}
               onShowQr={(title, subtitle, qrValue, shortCode, details) =>
                 setQrModal({ title, subtitle, qrValue, shortCode, details })
               }
@@ -640,7 +683,10 @@ export function App() {
           shelters={data.shelters}
           initialMode={scannerState.mode}
           initialClaim={scannerState.claim}
-          onClose={() => setScannerState({ open: false, mode: 'lookup', claim: null })}
+          onClose={() => {
+            setScannerState({ open: false, mode: 'lookup', claim: null });
+            listOfflineActions().then((items) => setQueuedCount(items.length)).catch(() => undefined);
+          }}
           onDelivered={(receipt) => setDeliveryReceipt(receipt)}
           onRefresh={refresh}
           onToast={showToast}
@@ -691,6 +737,26 @@ export function App() {
             setShowQuickGuide(false);
           }}
           onOpenDemoLab={() => setShowDemoLab(true)}
+        />
+      )}
+
+      {showAuthModal && (
+        <AuthModal
+          currentUser={authUser}
+          onAuthenticated={(session) => {
+            setAuthUser(session.user);
+            setUserId(session.user.id);
+            if (session.user.role === 'HUB') setTab('hubs');
+            else if (session.user.role === 'SHELTER') setTab('shelters');
+            else setTab('runs');
+            refresh().catch(() => undefined);
+          }}
+          onSignedOut={() => {
+            setAuthUser(null);
+            refresh().catch(() => undefined);
+          }}
+          onClose={() => setShowAuthModal(false)}
+          onToast={showToast}
         />
       )}
 

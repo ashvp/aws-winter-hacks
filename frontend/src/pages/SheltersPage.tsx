@@ -409,9 +409,16 @@ export function SheltersPage({
                       key={c.id}
                       className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-950/60 px-3 py-2 text-xs"
                     >
-                      <span className="truncate text-zinc-200">
-                        {c.bundleShortCode} · {c.volunteerName}
-                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-zinc-200">
+                          {c.bundleShortCode} · {c.volunteerName}
+                        </div>
+                        {c.deliveryPin && (
+                          <div className="font-mono text-[10px] font-semibold text-amber-300">
+                            {t('Delivery PIN')}: {c.deliveryPin}
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         disabled={busy}

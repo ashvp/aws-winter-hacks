@@ -22,8 +22,9 @@ Built for **AWS Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
 | **Shelter needs change mid-route** | Reducing or cancelling a request auto-flags active runs `REROUTE_NEEDED`. **Floyd-Warshall APSP (`O(V³)`) + 2-opt** routing ranks alternatives from **live phone GPS** with `0 km detour` detection and **FairShare equity weighting** so underserved shelters (`0%` covered) aren't starved. |
 | **Stuck or unresponsive deliveries** | Shelters and hubs can tap **Report overdue** inside the Update Need modal to reopen unmet demand, release the bundle cleanly, and log an immutable `OVERDUE_REPORTED` custody event. |
 | **Inventory drift & unverified handoffs** | **QR-tagged bundles** (`BR:BNDL-101` / `B101`) + **Shelter Door QRs** (`BR:SHL-YAMUNA`) verify pickups (with variance reconciliation), full/split drops, batch stop drops, and celebratory **Delivery Confirmed** receipts. |
-| **Field usability, language & weak signal** | Calm minimalist **Rule-of-4** mobile PWA with **5-tab bottom nav**, **distance filter** (`All / ≤ 5 km / ≤ 10 km`), **English / Tamil (`தமிழ்`) / Hindi (`हिन्दी`)** across every screen & modal, WCAG AA dialog/keyboard accessibility, and an **offline / retry** banner. |
-| **Weather-aware urgency** | Live **Open-Meteo** overnight low temperatures (`°C tonight`) surface cold-wave alerts directly on shelter cards. |
+| **Field usability, language & weak signal** | Calm minimalist **Rule-of-4** mobile PWA with **5-tab bottom nav**, **distance filter** (`All / ≤ 5 km / ≤ 10 km`), **English / Tamil (`தமிழ்`) / Hindi (`हिन्दी`)**, WCAG AA accessibility, **Service Worker + IndexedDB offline action queue** (auto-syncs with SHA-256 idempotency), and **S3 photo proof**. |
+| **Security, RBAC & unforgeable handoffs** | Salted `scrypt` password auth + **RFC 6238 TOTP MFA** + HS256 Bearer JWTs + server-enforced **RBAC** (`COORDINATOR` / `VOLUNTEER` / `HUB` / `SHELTER`), privacy-filtered GPS & PINs, **4-digit owner-only PIN fallback** (5-strike lockout), and **per-volunteer hoarding cap** (4 bundles max). |
+| **Weather-aware urgency & dispatch** | Live **Open-Meteo** overnight low temperatures (`°C tonight`), **FairShare Dispatch Planner** (`GET /api/dispatch/plan`), **5-bucket conservation check**, and **Amazon SNS** urgent/reroute/overdue alerts. |
 
 ## AWS Hybrid Architecture
 
@@ -46,6 +47,20 @@ flowchart LR
 - **AWS Lambda + HTTP API Gateway + CodeDeploy + CloudWatch Alarms**: Blue-Green/canary deployments gated by `PreTrafficSmokeFunction` with automated CloudWatch error & latency alarms.
 - **AWS EventBridge**: Scheduled 5-minute lease-expiry sweep releasing abandoned pickups back to `AVAILABLE`.
 - **AWS Amplify Gen 3 (`amplify.jsonc`)**: Hosts the mobile-first PWA over HTTPS (required for phone camera QR scanning and live geolocation).
+
+## Seeded Demo Accounts (Password + RFC 6238 TOTP MFA)
+
+All accounts enforce salted `scrypt` passwords + 6-digit TOTP codes (add the Base32 secret to Google Authenticator / Authy, or use the **Authenticator QR** inside the Account modal):
+
+| Role | Username | Password | TOTP Base32 Secret |
+|---|---|---|---|
+| **Coordinator** | `coordinator` | `WinterCoord#2026` | `JBSWY3DPEHPK3PXP` |
+| **Volunteer (Aarav)** | `aarav` | `BlanketVol#2026` | `KRSXG5CTMVRXEZLU` |
+| **Volunteer (Priya)** | `priya` | `BlanketVol#2026` | `MFRGGZDFMZTWQ2LK` |
+| **Hub Staff (Meera)** | `hub` | `BlanketHub#2026` | `NBSWY3DPFQQHO33S` |
+| **Shelter Manager (Kabir)** | `shelter` | `BlanketShl#2026` | `ONXW2ZJAMRQXIYJ2` |
+
+*(Seeded active run `clm-demo-1` PINs: Pickup `4821` · Delivery `7394` — visible only to authorized hub/shelter/coordinator roles.)*
 
 ## 2-Minute Judge Demo Script
 

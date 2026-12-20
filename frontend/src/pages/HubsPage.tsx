@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pencil, Plus, QrCode, X } from 'lucide-react';
-import type { Bundle, CollectionPoint, UserProfile } from '@blanket-run/shared';
+import type { Bundle, Claim, CollectionPoint, UserProfile } from '@blanket-run/shared';
 import { api } from '../api';
 import { StatusBadge, formatItemsSummary } from '../components/Badges';
 import { useDialogA11y } from '../components/useDialogA11y';
@@ -10,6 +10,7 @@ interface HubsPageProps {
   currentUser: UserProfile;
   collectionPoints: CollectionPoint[];
   bundles: Bundle[];
+  claims?: Claim[];
   onShowQr: (title: string, subtitle: string, qrValue: string, shortCode?: string, details?: string) => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
@@ -19,6 +20,7 @@ export function HubsPage({
   currentUser,
   collectionPoints,
   bundles,
+  claims = [],
   onShowQr,
   onRefresh,
   onToast,
@@ -141,7 +143,9 @@ export function HubsPage({
 
       {/* 3. Bundle list (capped at 4) */}
       <div className="space-y-2.5">
-        {visible.map((b) => (
+        {visible.map((b) => {
+          const activeClaim = claims.find((c) => c.id === b.activeClaimId && c.status === 'RESERVED');
+          return (
           <div
             key={b.id}
             className="rounded-2xl border border-white/10 bg-zinc-900/75 p-4 flex items-center justify-between gap-3"
@@ -150,6 +154,11 @@ export function HubsPage({
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-white">{b.shortCode}</span>
                 <StatusBadge status={b.status} />
+                {activeClaim?.pickupPin && (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                    {t('Pickup PIN')}: {activeClaim.pickupPin}
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-xs text-zinc-400 truncate">
                 {formatItemsSummary(b.items, t)} · {b.collectionPointName}
@@ -188,7 +197,8 @@ export function HubsPage({
               </button>
             </div>
           </div>
-        ))}
+          );
+        })}
 
         {filtered.length > 4 && (
           <button
