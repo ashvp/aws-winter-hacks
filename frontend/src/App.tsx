@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   FlaskConical,
+  HelpCircle,
   Home,
   Map as MapIcon,
   Package,
@@ -22,6 +23,7 @@ import { DemoLabDrawer } from './components/DemoLabDrawer';
 import { DeliveryReceiptModal, type DeliveryReceipt } from './components/DeliveryReceiptModal';
 import { QrModal } from './components/QrModal';
 import { QrScannerModal } from './components/QrScannerModal';
+import { QuickGuideModal } from './components/QuickGuideModal';
 import { RerouteModal } from './components/RerouteModal';
 import { ActivityPage } from './pages/ActivityPage';
 import { HubsPage } from './pages/HubsPage';
@@ -51,6 +53,7 @@ export function App() {
 
   // Modals
   const [showDemoLab, setShowDemoLab] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [deliveryReceipt, setDeliveryReceipt] = useState<DeliveryReceipt | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -403,6 +406,14 @@ export function App() {
               <Activity className="h-4 w-4" />
             </button>
             <button
+              onClick={() => setShowQuickGuide(true)}
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white transition"
+              aria-label={t('Quick Guide')}
+              title={t('Quick Guide')}
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+            <button
               onClick={() => setShowDemoLab(true)}
               className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-2 text-amber-400 hover:bg-zinc-900 transition"
               aria-label={t('Demo Lab')}
@@ -666,6 +677,20 @@ export function App() {
             setDeliveryReceipt(null);
             setTab('impact');
           }}
+        />
+      )}
+
+      {showQuickGuide && (
+        <QuickGuideModal
+          onClose={() => {
+            try {
+              window.localStorage.setItem('br_guide_seen', '1');
+            } catch {
+              // Ignore storage quota errors
+            }
+            setShowQuickGuide(false);
+          }}
+          onOpenDemoLab={() => setShowDemoLab(true)}
         />
       )}
 
