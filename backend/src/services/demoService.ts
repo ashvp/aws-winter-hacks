@@ -15,8 +15,10 @@ import { listSheltersAndRequests, updateShelterRequest } from './shelterService.
 export async function simulateRaceCondition(params?: {
   bundleId?: string;
   targetRequestId?: string;
+  concurrency?: number;
 }): Promise<RaceSimulationResult> {
   const start = Date.now();
+  const concurrency = Math.min(25, Math.max(2, Math.floor(params?.concurrency ?? 2)));
   const [bundles, shelters, aarav, priya] = await Promise.all([
     listBundles('AVAILABLE'),
     listSheltersAndRequests(),
@@ -41,10 +43,19 @@ export async function simulateRaceCondition(params?: {
     throw new AppError(409, 'No open shelter request found for race simulation.');
   }
 
-  // Fire two simultaneous claims with the EXACT same bundle version!
-  const contestants = [aarav, priya];
+  // Fire N simultaneous claims with the EXACT same bundle version!
+  const baseActors = [aarav, priya];
+  const contestants = Array.from({ length: concurrency }, (_, i) => {
+    const base = baseActors[i % baseActors.length];
+    return {
+      actor: base,
+      displayId: concurrency === 2 ? base.id : `${base.id}-${i + 1}`,
+      displayName: concurrency === 2 ? base.name : `Volunteer #${i + 1} (${base.name.split(' ')[0]})`,
+    };
+  });
+
   const results = await Promise.allSettled(
-    contestants.map((actor) =>
+    contestants.map(({ actor }) =>
       createClaim({
         bundleId: targetBundle.id,
         targetRequestId: targetReq.id,
@@ -55,11 +66,11 @@ export async function simulateRaceCondition(params?: {
   );
 
   const attempts = results.map((res, idx) => {
-    const actor = contestants[idx];
+    const c = contestants[idx];
     if (res.status === 'fulfilled') {
       return {
-        volunteerId: actor.id,
-        volunteerName: actor.name,
+        volunteerId: c.displayId,
+        volunteerName: c.displayName,
         outcome: 'WON' as const,
         statusCode: 201,
         message: `Locked bundle ${targetBundle.shortCode} (v${targetBundle.version} -> v${targetBundle.version + 1}) atomically.`,
@@ -78,8 +89,8 @@ export async function simulateRaceCondition(params?: {
         collectionPointName: a.collectionPointName,
       }));
       return {
-        volunteerId: actor.id,
-        volunteerName: actor.name,
+        volunteerId: c.displayId,
+        volunteerName: c.displayName,
         outcome: 'CONFLICT' as const,
         statusCode: 409,
         message: err.message,
@@ -87,19 +98,26 @@ export async function simulateRaceCondition(params?: {
       };
     }
     return {
-      volunteerId: actor.id,
-      volunteerName: actor.name,
+      volunteerId: c.displayId,
+      volunteerName: c.displayName,
       outcome: 'CONFLICT' as const,
       statusCode: 500,
       message: err instanceof Error ? err.message : 'Unexpected error',
     };
   });
 
+  const wonCount = attempts.filter((a) => a.outcome === 'WON').length;
+  const conflictCount = attempts.length - wonCount;
+
   return {
     bundleId: targetBundle.id,
     bundleShortCode: targetBundle.shortCode,
     targetRequestId: targetReq.id,
     targetShelterName: targetReq.shelterName ?? 'Shelter',
+    concurrency,
+    wonCount,
+    conflictCount,
+    oversold: wonCount > 1,
     attempts,
     elapsedMs: Date.now() - start,
   };

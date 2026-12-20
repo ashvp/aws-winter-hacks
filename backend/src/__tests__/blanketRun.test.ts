@@ -24,6 +24,7 @@ import { simulateRaceCondition } from '../services/demoService.js';
 import { getUserById, listBundles, lookupQrCode } from '../services/inventoryService.js';
 import { buildRoutingNetwork } from '../services/routingService.js';
 import { updateShelterRequest } from '../services/shelterService.js';
+import { getOvernightLow } from '../services/weatherService.js';
 
 beforeEach(async () => {
   await resetAndSeed();
@@ -378,5 +379,74 @@ describe('Blanket Run hybrid backend', () => {
     const customRoute = JSON.parse(custom.body);
     expect(customRoute.legs).toHaveLength(2);
     expect(customRoute.travelMode).toBe('Scooter');
+  });
+
+  it('survives a 20-way simultaneous claim race with strictly 1 winner and 0 oversold', async () => {
+    const res = await simulateRaceCondition({
+      bundleId: 'bndl-101',
+      targetRequestId: 'req-skk',
+      concurrency: 20,
+    });
+    expect(res.concurrency).toBe(20);
+    expect(res.wonCount).toBe(1);
+    expect(res.conflictCount).toBe(19);
+    expect(res.oversold).toBe(false);
+    expect(res.attempts.filter((a) => a.statusCode === 409)).toHaveLength(19);
+  });
+
+  it('serves /api/impact and /api/integrity with valid invariants and security headers', async () => {
+    const integrityRes = await handleRequest({
+      method: 'GET',
+      path: '/api/integrity',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    expect(integrityRes.statusCode).toBe(200);
+    expect(integrityRes.headers['X-Content-Type-Options']).toBe('nosniff');
+    expect(integrityRes.headers['X-Request-Id']).toBeTruthy();
+    const report = JSON.parse(integrityRes.body);
+    expect(report.ok).toBe(true);
+    expect(report.checks.length).toBeGreaterThanOrEqual(4);
+
+    const impactRes = await handleRequest({
+      method: 'GET',
+      path: '/api/impact',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    expect(impactRes.statusCode).toBe(200);
+    const impact = JSON.parse(impactRes.body);
+    expect(impact.integrityOk).toBe(true);
+    expect(impact.totalDelivered).toBe(impact.blanketsDelivered + impact.jacketsDelivered);
+    expect(impact.totalDelivered).toBeGreaterThanOrEqual(8);
+  });
+
+  it('parses Open-Meteo overnight low temperature and flags cold boost <= 10C', async () => {
+    const now = Date.now();
+    const offsetSec = 19800; // IST (+5:30)
+    const local = new Date(now + offsetSec * 1000);
+    const targetNight = new Date(local);
+    targetNight.setUTCHours(local.getUTCHours() < 6 ? local.getUTCHours() + 1 : 22, 0, 0, 0);
+    const isoHour = targetNight.toISOString().slice(0, 16);
+
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          utc_offset_seconds: offsetSec,
+          hourly: {
+            time: [isoHour],
+            temperature_2m: [6.4],
+          },
+        }),
+        { status: 200 }
+      );
+
+    const alert = await getOvernightLow(28.65, 77.25, mockFetch as unknown as typeof fetch);
+    expect(alert.overnightLowC).toBe(6.4);
+    expect(alert.isColdWave).toBe(true);
+    expect(alert.coldBoost).toBe(true);
+    expect(alert.summary).toBe('6°C tonight');
   });
 });

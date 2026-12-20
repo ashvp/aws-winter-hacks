@@ -101,8 +101,41 @@ export interface ShelterRequest {
   createdAt: string;
 }
 
+export interface WeatherAlert {
+  overnightLowC: number | null;
+  isColdWave: boolean;
+  coldBoost: boolean;
+  summary: string | null;
+}
+
+export interface ImpactStats {
+  blanketsDelivered: number;
+  jacketsDelivered: number;
+  totalDelivered: number;
+  itemsInTransit: number;
+  itemsAvailable: number;
+  completedDeliveries: number;
+  activeRuns: number;
+  reroutesCompleted: number;
+  conflictsPrevented: number;
+  leasesAutoReleased: number;
+  integrityOk: boolean;
+  checkedAt: string;
+}
+
+export interface IntegrityReport {
+  ok: boolean;
+  checkedAt: string;
+  checks: Array<{
+    name: string;
+    ok: boolean;
+    detail: string;
+  }>;
+}
+
 export interface ShelterWithRequests extends Shelter {
   requests: ShelterRequest[];
+  weather?: WeatherAlert;
 }
 
 export interface Bundle {
@@ -340,6 +373,7 @@ export interface DashboardSnapshot {
   trips: VolunteerTrip[];
   routingInfo: RoutingGraphInfo;
   locationConfig: LocationMapConfig;
+  impact: ImpactStats;
   activeLocations: GpsPing[];
   recentEvents: CustodyEvent[];
   systemInfo: SystemInfo;
@@ -360,6 +394,10 @@ export interface RaceSimulationResult {
   bundleShortCode: string;
   targetRequestId: string;
   targetShelterName: string;
+  concurrency: number;
+  wonCount: number;
+  conflictCount: number;
+  oversold: boolean;
   attempts: Array<{
     volunteerId: string;
     volunteerName: string;

@@ -11,6 +11,7 @@ import type {
 } from '@blanket-run/shared';
 import { MapView } from '../components/MapView';
 import { NavigationPanel } from '../components/NavigationPanel';
+import { useLang } from '../translations';
 
 interface MapPageProps {
   collectionPoints: CollectionPoint[];
@@ -45,6 +46,7 @@ export function MapPage({
   onCloseNav,
   onStepGps,
 }: MapPageProps) {
+  const { t } = useLang();
   return (
     <div className="relative h-[calc(100dvh-7.5rem)] w-full overflow-hidden">
       <MapView
@@ -82,7 +84,7 @@ export function MapPage({
               className="flex items-center gap-2 rounded-full bg-amber-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-xl hover:bg-amber-400 disabled:opacity-50"
             >
               <Navigation className="h-4 w-4" />
-              {navLoading ? 'Routing...' : 'Navigate'}
+              {navLoading ? t('Routing...') : t('Navigate')}
             </button>
           )}
           <button
@@ -90,7 +92,7 @@ export function MapPage({
             className="flex items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900/90 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-xl backdrop-blur hover:bg-zinc-800"
           >
             <LocateFixed className="h-3.5 w-3.5 text-sky-400" />
-            Move GPS
+            {t('Move GPS')}
           </button>
         </div>
       )}

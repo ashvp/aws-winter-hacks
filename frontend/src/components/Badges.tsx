@@ -1,4 +1,5 @@
 import type { BundleStatus, ClaimStatus, ItemCounts, Urgency } from '@blanket-run/shared';
+import { useLang } from '../translations';
 
 export function formatItemsSummary(items: ItemCounts): string {
   const parts: string[] = [];
@@ -13,6 +14,7 @@ export function formatItemsSummary(items: ItemCounts): string {
 }
 
 export function UrgencyBadge({ urgency }: { urgency: Urgency }) {
+  const { t } = useLang();
   const dotColor: Record<Urgency, string> = {
     CRITICAL: 'bg-rose-400',
     HIGH: 'bg-amber-400',
@@ -26,12 +28,13 @@ export function UrgencyBadge({ urgency }: { urgency: Urgency }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
       <span className={`h-2 w-2 rounded-full ${dotColor[urgency]}`} />
-      {label[urgency]}
+      {t(label[urgency])}
     </span>
   );
 }
 
 export function StatusBadge({ status }: { status: BundleStatus | ClaimStatus | string }) {
+  const { t } = useLang();
   const styleMap: Record<string, string> = {
     AVAILABLE: 'bg-emerald-500/15 text-emerald-300',
     RESERVED: 'bg-amber-500/15 text-amber-300',
@@ -64,7 +67,7 @@ export function StatusBadge({ status }: { status: BundleStatus | ClaimStatus | s
         styleMap[status] ?? 'bg-zinc-800 text-zinc-300'
       }`}
     >
-      {labelMap[status] ?? status.replace(/_/g, ' ')}
+      {t(labelMap[status] ?? status.replace(/_/g, ' '))}
     </span>
   );
 }

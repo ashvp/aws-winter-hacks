@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Test, Build & Isolated Lambda Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build -w @blanket-run/shared
+
+      - name: Run backend integration tests
+        run: npm test
+
+      - name: Build backend, Lambda bundles & frontend PWA
+        run: npm run build
+
+      - name: Verify isolated Lambda bundles load with zero node_modules
+        run: |
+          mkdir -p /tmp/br-lambda-check
+          cp backend/dist-lambda/index.cjs /tmp/br-lambda-check/index.cjs
+          cp backend/dist-lambda/preTraffic.cjs /tmp/br-lambda-check/preTraffic.cjs
+          node -e "const m = require('/tmp/br-lambda-check/index.cjs'); if (typeof m.handler !== 'function') process.exit(1); console.log('index.cjs OK');"
+          node -e "const m = require('/tmp/br-lambda-check/preTraffic.cjs'); if (typeof m.handler !== 'function') process.exit(1); console.log('preTraffic.cjs OK');"
+          rm -rf /tmp/br-lambda-check

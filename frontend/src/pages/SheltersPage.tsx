@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, QrCode, X } from 'lucide-react';
+import { Plus, QrCode, Snowflake, X } from 'lucide-react';
 import type {
   ShelterRequest,
   ShelterWithRequests,
@@ -9,6 +9,7 @@ import type {
 import { totalItems } from '@blanket-run/shared';
 import { api } from '../api';
 import { UrgencyBadge } from '../components/Badges';
+import { useLang } from '../translations';
 
 interface SheltersPageProps {
   currentUser: UserProfile;
@@ -25,6 +26,7 @@ export function SheltersPage({
   onRefresh,
   onToast,
 }: SheltersPageProps) {
+  const { t } = useLang();
   const [editing, setEditing] = useState<ShelterRequest | null>(null);
   const [editB, setEditB] = useState(0);
   const [editAJ, setEditAJ] = useState(0);
@@ -97,13 +99,13 @@ export function SheltersPage({
     <div className="space-y-4">
       {/* 1. Header row */}
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-white">Shelters</h2>
+        <h2 className="text-lg font-semibold text-white">{t('Shelters')}</h2>
         <button
           onClick={() => setShowNewModal(true)}
           className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
         >
           <Plus className="h-3.5 w-3.5" />
-          Request
+          {t('Request')}
         </button>
       </div>
 
@@ -123,11 +125,23 @@ export function SheltersPage({
               key={s.id}
               className="rounded-2xl border border-white/10 bg-zinc-900/75 p-4 space-y-3"
             >
-              {/* Name + urgency */}
+              {/* Name + weather + urgency */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-white truncate">{s.name}</div>
-                  <div className="text-xs text-zinc-500">{s.zone}</div>
+                  <div className="flex items-center gap-2 text-xs text-zinc-500">
+                    <span>{s.zone}</span>
+                    {s.weather?.overnightLowC != null && (
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          s.weather.isColdWave ? 'text-sky-300 font-medium' : 'text-zinc-400'
+                        }`}
+                      >
+                        <Snowflake className="h-3 w-3" />
+                        {Math.round(s.weather.overnightLowC)}°C {t('tonight')}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 {req && <UrgencyBadge urgency={req.urgency} />}
               </div>
@@ -140,9 +154,9 @@ export function SheltersPage({
                     <div className="h-full bg-sky-400" style={{ width: `${transitPct}%` }} />
                   </div>
                   <div className="text-xs text-zinc-400">
-                    {delTotal} / {totalItems(req.needed)} delivered
+                    {delTotal} / {totalItems(req.needed)} {t('delivered')}
                     {transitTotal > 0 && (
-                      <span className="text-sky-400"> · {transitTotal} on the way</span>
+                      <span className="text-sky-400"> · {transitTotal} {t('on the way')}</span>
                     )}
                   </div>
                 </div>
@@ -155,7 +169,7 @@ export function SheltersPage({
                     onClick={() => openEditor(req)}
                     className="flex-1 rounded-xl border border-white/10 bg-zinc-800/80 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
                   >
-                    Update Need
+                    {t('Update Need')}
                   </button>
                 )}
                 <button

@@ -3,6 +3,7 @@ import { Pencil, Plus, QrCode, X } from 'lucide-react';
 import type { Bundle, CollectionPoint, UserProfile } from '@blanket-run/shared';
 import { api } from '../api';
 import { StatusBadge, formatItemsSummary } from '../components/Badges';
+import { useLang } from '../translations';
 
 interface HubsPageProps {
   currentUser: UserProfile;
@@ -21,6 +22,7 @@ export function HubsPage({
   onRefresh,
   onToast,
 }: HubsPageProps) {
+  const { t } = useLang();
   const [filterCpId, setFilterCpId] = useState<string>('ALL');
   const [showAll, setShowAll] = useState(false);
 
@@ -95,13 +97,13 @@ export function HubsPage({
     <div className="space-y-4">
       {/* 1. Header row */}
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-white">Hubs</h2>
+        <h2 className="text-lg font-semibold text-white">{t('Hubs')}</h2>
         <button
           onClick={() => setShowPackModal(true)}
           className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
         >
           <Plus className="h-3.5 w-3.5" />
-          Pack
+          {t('Pack')}
         </button>
       </div>
 

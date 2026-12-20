@@ -94,14 +94,17 @@ export function DemoLabDrawer({
             </div>
           )}
 
-          {/* 1. Race Condition Simulator */}
+          {/* 1. 20-Way Race Condition Simulator */}
           <button
             disabled={busy !== null}
             onClick={() =>
               runAction('race', async () => {
-                const res = await api.demoSimulateRace();
+                const res = await api.demoSimulateRace({ concurrency: 20 });
                 setRaceResult(res);
-                onToast(`Race test complete on ${res.bundleShortCode}: 1 won, 1 blocked (409)!`, 'ok');
+                onToast(
+                  `20-way race on ${res.bundleShortCode}: ${res.wonCount} won, ${res.conflictCount} blocked (409), 0 oversold!`,
+                  'ok'
+                );
               })
             }
             className="w-full flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-left hover:bg-amber-500/15 disabled:opacity-50"
@@ -109,46 +112,60 @@ export function DemoLabDrawer({
             <Zap className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-amber-200">
-                {busy === 'race' ? 'Running Race...' : '1. Simulate Simultaneous Double-Claim'}
+                {busy === 'race' ? 'Running 20-Way Race...' : '1. 20-Way Simultaneous Claim Race'}
               </div>
               <div className="text-xs text-slate-400">
-                Fires Aarav & Priya claiming the exact same bundle at the exact same millisecond.
+                Fires 20 volunteers claiming the exact same bundle simultaneously. Proves 1 win, 19 HTTP 409 blocks, 0 oversold.
               </div>
             </div>
           </button>
 
           {raceResult && (
             <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-slate-300 font-semibold">
-                <span>Result on {raceResult.bundleShortCode}</span>
+              <div className="flex items-center justify-between text-slate-200 font-semibold">
+                <span>
+                  {raceResult.bundleShortCode}: {raceResult.wonCount} WON ·{' '}
+                  {raceResult.conflictCount} BLOCKED (409)
+                </span>
                 <span className="font-mono text-[11px] text-slate-500">{raceResult.elapsedMs} ms</span>
               </div>
-              {raceResult.attempts.map((a) => (
-                <div
-                  key={a.volunteerId}
-                  className={`rounded-lg border p-2 ${
-                    a.outcome === 'WON'
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                      : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    {a.outcome === 'WON' ? (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                    )}
-                    {a.volunteerName}: HTTP {a.statusCode} ({a.outcome})
-                  </div>
-                  <div className="mt-0.5 text-[11px] opacity-90">{a.message}</div>
-                  {a.alternatives && a.alternatives.length > 0 && (
-                    <div className="mt-1 text-[10px] text-rose-100/80">
-                      Suggested alternatives:{' '}
-                      {a.alternatives.map((x) => x.shortCode).join(', ')}
+              <div
+                className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                  raceResult.oversold
+                    ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                }`}
+              >
+                {raceResult.oversold
+                  ? 'Oversold detected!'
+                  : `0 oversold across ${raceResult.concurrency} simultaneous attempts`}
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1.5">
+                {raceResult.attempts.slice(0, 6).map((a) => (
+                  <div
+                    key={a.volunteerId}
+                    className={`rounded-lg border px-2 py-1.5 ${
+                      a.outcome === 'WON'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                        : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      {a.outcome === 'WON' ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                      )}
+                      {a.volunteerName}: HTTP {a.statusCode} ({a.outcome})
                     </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                ))}
+                {raceResult.attempts.length > 6 && (
+                  <div className="text-[10px] text-slate-500 text-center">
+                    + {raceResult.attempts.length - 6} more blocked with HTTP 409 Conflict
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

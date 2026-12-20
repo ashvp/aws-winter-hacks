@@ -1,9 +1,12 @@
+import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import type { DashboardSnapshot } from '@blanket-run/shared';
 import { getAllActiveLocations, getGpsStoreMode, getTrailByRun } from '../db/gpsStore.js';
 import { resetAndSeed, seedDatabase } from '../db/migrate.js';
 import { getDbMode } from '../db/pgClient.js';
 import { AppError } from '../errors.js';
+import { getImpactStats, runIntegrityCheck } from '../services/impactService.js';
+import { enrichSheltersWithWeather } from '../services/weatherService.js';
 import {
   autoRerouteClaim,
   buildVolunteerTrips,
@@ -62,12 +65,15 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type,Authorization,x-user-id,x-idempotency-key',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
 };
 
-function json(statusCode: number, data: unknown): HttpResponse {
+function json(statusCode: number, data: unknown, requestId?: string): HttpResponse {
   return {
     statusCode,
-    headers: CORS_HEADERS,
+    headers: requestId ? { ...CORS_HEADERS, 'X-Request-Id': requestId } : CORS_HEADERS,
     body: JSON.stringify(data),
   };
 }
@@ -227,6 +233,8 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
     return { statusCode: 204, headers: CORS_HEADERS, body: '' };
   }
 
+  const requestId = getHeader(req.headers, 'x-request-id') || uuidv4().slice(0, 12);
+
   try {
     await ensureBooted();
     const path = req.path.replace(/\/+$/, '') || '/';
@@ -236,29 +244,57 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
 
     // Health
     if (method === 'GET' && path === '/api/health') {
-      return json(200, {
-        ok: true,
-        dbMode: await getDbMode(),
-        gpsStoreMode: getGpsStoreMode(),
-        serverTime: new Date().toISOString(),
-      });
+      return json(
+        200,
+        {
+          ok: true,
+          dbMode: await getDbMode(),
+          gpsStoreMode: getGpsStoreMode(),
+          serverTime: new Date().toISOString(),
+        },
+        requestId
+      );
+    }
+
+    // Public Impact Stats & Live DB Integrity Check
+    if (method === 'GET' && path === '/api/impact') {
+      const impact = await getImpactStats();
+      return json(200, impact, requestId);
+    }
+
+    if (method === 'GET' && path === '/api/integrity') {
+      const report = await runIntegrityCheck();
+      return json(report.ok ? 200 : 500, report, requestId);
     }
 
     // Full dashboard bootstrap snapshot
     if (method === 'GET' && path === '/api/bootstrap') {
-      const [users, collectionPoints, shelters, bundles, claims, activeLocations, recentEvents, dbMode] =
-        await Promise.all([
-          listUsers(),
-          listCollectionPoints(),
-          listSheltersAndRequests(),
-          listBundles(),
-          listClaims(),
-          getAllActiveLocations(),
-          listCustodyEvents(50),
-          getDbMode(),
-        ]);
+      const [
+        users,
+        collectionPoints,
+        rawShelters,
+        bundles,
+        claims,
+        activeLocations,
+        recentEvents,
+        dbMode,
+        impact,
+      ] = await Promise.all([
+        listUsers(),
+        listCollectionPoints(),
+        listSheltersAndRequests(),
+        listBundles(),
+        listClaims(),
+        getAllActiveLocations(),
+        listCustodyEvents(50),
+        getDbMode(),
+        getImpactStats(),
+      ]);
 
-      const { trips, routingInfo } = await buildVolunteerTrips(claims, activeLocations);
+      const [shelters, { trips, routingInfo }] = await Promise.all([
+        enrichSheltersWithWeather(rawShelters),
+        buildVolunteerTrips(claims, activeLocations),
+      ]);
 
       const snapshot: DashboardSnapshot = {
         users,
@@ -269,6 +305,7 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
         trips,
         routingInfo,
         locationConfig: getLocationMapConfig(),
+        impact,
         activeLocations,
         recentEvents,
         systemInfo: {
@@ -279,7 +316,7 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
           serverTime: new Date().toISOString(),
         },
       };
-      return json(200, snapshot);
+      return json(200, snapshot, requestId);
     }
 
     // Bundles
@@ -482,9 +519,13 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
 
     // Demo Lab helpers
     if (method === 'POST' && path === '/api/demo/simulate-race') {
-      const raw = (req.body ?? {}) as { bundleId?: string; targetRequestId?: string };
+      const raw = (req.body ?? {}) as {
+        bundleId?: string;
+        targetRequestId?: string;
+        concurrency?: number;
+      };
       const result = await simulateRaceCondition(raw);
-      return json(200, result);
+      return json(200, result, requestId);
     }
 
     if (method === 'POST' && path === '/api/demo/step-gps') {
@@ -512,15 +553,32 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
     return json(404, { error: `Route not found: ${method} ${path}` });
   } catch (err) {
     if (err instanceof AppError) {
-      return json(err.statusCode, {
-        error: err.message,
-        ...(err.payload ?? {}),
-      });
+      return json(
+        err.statusCode,
+        {
+          error: err.message,
+          ...(err.payload ?? {}),
+        },
+        requestId
+      );
     }
-    console.error('Unhandled API error:', err);
-    return json(500, {
-      error: 'Internal server error',
-      detail: err instanceof Error ? err.message : String(err),
-    });
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        requestId,
+        method: req.method,
+        path: req.path,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return json(
+      500,
+      {
+        error: 'Internal server error',
+        requestId,
+        detail: err instanceof Error ? err.message : String(err),
+      },
+      requestId
+    );
   }
 }

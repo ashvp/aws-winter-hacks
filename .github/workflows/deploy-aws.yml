@@ -1,0 +1,129 @@
+name: Deploy AWS (Blue-Green)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'packages/shared/**'
+      - 'infra/template.yaml'
+      - '.github/workflows/deploy-aws.yml'
+  workflow_dispatch:
+    inputs:
+      deployment_strategy:
+        description: 'Lambda Blue-Green / Canary traffic shift strategy'
+        required: true
+        default: 'Linear10PercentEvery1Minute'
+        type: choice
+        options:
+          - Linear10PercentEvery1Minute
+          - Canary10Percent5Minutes
+          - AllAtOnce
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: aws-prod-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Blue-Green Deploy Backend Stack
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-south-1
+      STACK_NAME: blanket-run
+      STRATEGY: ${{ github.event.inputs.deployment_strategy || 'Linear10PercentEvery1Minute' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package & run tests
+        run: |
+          npm run build -w @blanket-run/shared
+          npm test
+
+      - name: Build Lambda bundles (API + PreTraffic hook)
+        run: npm run build -w backend
+
+      - name: Check AWS deployment secrets
+        id: secrets
+        env:
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DEPLOY_BUCKET: ${{ secrets.AWS_DEPLOY_BUCKET }}
+        run: |
+          if [ -n "$AWS_ROLE_ARN" ] && [ -n "$DATABASE_URL" ] && [ -n "$DEPLOY_BUCKET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "auth_mode=oidc" >> "$GITHUB_OUTPUT"
+          elif [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$DATABASE_URL" ] && [ -n "$DEPLOY_BUCKET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "auth_mode=keys" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping AWS deploy: add repository secrets AWS_ROLE_ARN (or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY), AWS_DEPLOY_BUCKET, DATABASE_URL, and optional AWS_LOCATION_API_KEY."
+          fi
+
+      - name: Configure AWS credentials (OIDC)
+        if: steps.secrets.outputs.auth_mode == 'oidc'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+
+      - name: Configure AWS credentials (access keys)
+        if: steps.secrets.outputs.auth_mode == 'keys'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Package & Blue-Green Deploy via CloudFormation + CodeDeploy
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          DEPLOY_BUCKET: ${{ secrets.AWS_DEPLOY_BUCKET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AWS_LOCATION_API_KEY: ${{ secrets.AWS_LOCATION_API_KEY }}
+        run: |
+          aws cloudformation package \
+            --template-file infra/template.yaml \
+            --s3-bucket "$DEPLOY_BUCKET" \
+            --output-template-file infra/packaged.yaml \
+            --region "$AWS_REGION"
+
+          aws cloudformation deploy \
+            --template-file infra/packaged.yaml \
+            --stack-name "$STACK_NAME" \
+            --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
+            --region "$AWS_REGION" \
+            --parameter-overrides \
+              DatabaseUrl="$DATABASE_URL" \
+              AwsLocationApiKey="$AWS_LOCATION_API_KEY" \
+              DeploymentStrategy="$STRATEGY"
+
+      - name: Post-deploy smoke checks (/health, /integrity, /impact)
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          API_URL=$(aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" \
+            --output text)
+          echo "Testing live API: $API_URL"
+          curl -sf "$API_URL/api/health" | grep -q '"ok":true'
+          curl -sf "$API_URL/api/integrity" | grep -q '"ok":true'
+          curl -sf "$API_URL/api/impact" | grep -q '"integrityOk":true'
+          echo "All production smoke checks passed!"

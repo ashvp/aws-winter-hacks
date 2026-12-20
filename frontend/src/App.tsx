@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   FlaskConical,
   Home,
   Map as MapIcon,
@@ -23,11 +24,13 @@ import { QrScannerModal } from './components/QrScannerModal';
 import { RerouteModal } from './components/RerouteModal';
 import { ActivityPage } from './pages/ActivityPage';
 import { HubsPage } from './pages/HubsPage';
+import { ImpactPage } from './pages/ImpactPage';
 import { MapPage } from './pages/MapPage';
 import { RunsPage } from './pages/RunsPage';
 import { SheltersPage } from './pages/SheltersPage';
+import { LANG_LABELS, useLang } from './translations';
 
-type Tab = 'runs' | 'map' | 'hubs' | 'shelters' | 'activity';
+type Tab = 'runs' | 'map' | 'hubs' | 'shelters' | 'activity' | 'impact';
 
 interface ToastState {
   msg: string;
@@ -35,10 +38,13 @@ interface ToastState {
 }
 
 export function App() {
+  const { lang, cycleLang, t } = useLang();
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string>('vol-aarav');
-  const [tab, setTab] = useState<Tab>('runs');
+  const [tab, setTab] = useState<Tab>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#/impact' ? 'impact' : 'runs'
+  );
   const [toast, setToast] = useState<ToastState | null>(null);
   const [trails, setTrails] = useState<Record<string, GpsPing[]>>({});
 
@@ -251,11 +257,11 @@ export function App() {
           <div className="flex items-center gap-2 min-w-0">
             <img src="/icon.svg" alt="Blanket Run" className="h-7 w-7 rounded-lg shrink-0" />
             <span className="font-semibold tracking-tight text-white text-sm truncate">
-              Blanket Run
+              {t('Blanket Run')}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {data && (
               <select
                 value={userId}
@@ -267,7 +273,7 @@ export function App() {
                   else setTab('runs');
                 }}
                 aria-label="Switch user"
-                className="rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-amber-500 focus:outline-none max-w-[140px] truncate"
+                className="rounded-lg border border-white/10 bg-zinc-900 px-2 py-1.5 text-xs font-medium text-zinc-100 focus:border-amber-500 focus:outline-none max-w-[116px] truncate"
               >
                 {data.users.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -277,20 +283,42 @@ export function App() {
               </select>
             )}
             <button
+              onClick={cycleLang}
+              className="rounded-lg border border-white/10 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 transition"
+              aria-label="Switch language"
+              title="Switch language (EN / தமிழ் / हिन्दी)"
+            >
+              {LANG_LABELS[lang]}
+            </button>
+            <button
+              onClick={() => setTab('impact')}
+              className={`rounded-lg p-2 transition ${
+                tab === 'impact'
+                  ? 'bg-zinc-800 text-white'
+                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
+              }`}
+              aria-label={t('Impact')}
+              title={t('Impact')}
+            >
+              <BarChart3 className="h-4 w-4" />
+            </button>
+            <button
               onClick={() => setTab('activity')}
               className={`rounded-lg p-2 transition ${
                 tab === 'activity'
                   ? 'bg-zinc-800 text-white'
                   : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
               }`}
-              aria-label="Activity"
+              aria-label={t('Activity')}
+              title={t('Activity')}
             >
               <Activity className="h-4 w-4" />
             </button>
             <button
               onClick={() => setShowDemoLab(true)}
               className="rounded-lg p-2 text-amber-400 hover:bg-zinc-900 transition"
-              aria-label="Demo Lab"
+              aria-label={t('Demo Lab')}
+              title={t('Demo Lab')}
             >
               <FlaskConical className="h-4 w-4" />
             </button>
@@ -386,6 +414,8 @@ export function App() {
           )}
 
           {tab === 'activity' && <ActivityPage events={data.recentEvents} />}
+
+          {tab === 'impact' && data.impact && <ImpactPage impact={data.impact} />}
         </main>
       )}
 
@@ -416,7 +446,7 @@ export function App() {
             }`}
           >
             <Truck className="h-5 w-5" />
-            <span>Runs</span>
+            <span>{t('Runs')}</span>
             {rerouteAlertCount > 0 && (
               <span className="absolute top-1 right-4 h-2 w-2 rounded-full bg-rose-500" />
             )}
@@ -429,18 +459,18 @@ export function App() {
             }`}
           >
             <MapIcon className="h-5 w-5" />
-            <span>Map</span>
+            <span>{t('Map')}</span>
           </button>
 
           <button
             onClick={() => setScannerState({ open: true, mode: 'lookup', claim: null })}
             className="flex flex-col items-center justify-center -mt-4"
-            aria-label="Scan QR"
+            aria-label={t('Scan')}
           >
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500 text-zinc-950 shadow-lg ring-4 ring-zinc-950">
               <QrCode className="h-6 w-6" />
             </span>
-            <span className="text-[10px] font-semibold text-amber-400 mt-0.5">Scan</span>
+            <span className="text-[10px] font-semibold text-amber-400 mt-0.5">{t('Scan')}</span>
           </button>
 
           <button
@@ -450,7 +480,7 @@ export function App() {
             }`}
           >
             <Package className="h-5 w-5" />
-            <span>Hubs</span>
+            <span>{t('Hubs')}</span>
           </button>
 
           <button
@@ -460,7 +490,7 @@ export function App() {
             }`}
           >
             <Home className="h-5 w-5" />
-            <span>Shelters</span>
+            <span>{t('Shelters')}</span>
           </button>
         </div>
       </nav>

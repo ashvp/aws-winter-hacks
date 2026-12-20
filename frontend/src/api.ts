@@ -5,6 +5,8 @@ import type {
   ConflictPayload,
   DashboardSnapshot,
   GpsPing,
+  ImpactStats,
+  IntegrityReport,
   NavigationRoute,
   NavigationTravelMode,
   QrScanResult,
@@ -233,6 +235,10 @@ export const api = {
   getTrail: (claimId: string) =>
     request<{ trail: GpsPing[] }>(`/api/gps/runs/${claimId}/trail`),
 
+  getImpact: () => request<ImpactStats>('/api/impact'),
+
+  getIntegrity: () => request<IntegrityReport>('/api/integrity'),
+
   getTripNavigation: (volunteerId: string, mode: NavigationTravelMode = 'Car') =>
     request<NavigationRoute>(`/api/navigation/trip/${encodeURIComponent(volunteerId)}?mode=${mode}`),
 
@@ -249,8 +255,15 @@ export const api = {
     travelMode?: NavigationTravelMode;
   }) => request<NavigationRoute>('/api/navigation/route', { method: 'POST', body: payload }),
 
-  demoSimulateRace: (payload?: { bundleId?: string; targetRequestId?: string }) =>
-    request<RaceSimulationResult>('/api/demo/simulate-race', { method: 'POST', body: payload ?? {} }),
+  demoSimulateRace: (payload?: {
+    bundleId?: string;
+    targetRequestId?: string;
+    concurrency?: number;
+  }) =>
+    request<RaceSimulationResult>('/api/demo/simulate-race', {
+      method: 'POST',
+      body: payload ?? {},
+    }),
 
   demoStepGps: (claimId?: string) =>
     request<{ ping: GpsPing; distanceKm: number; etaMinutes: number; targetShelterName?: string }>(

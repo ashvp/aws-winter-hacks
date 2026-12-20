@@ -24,6 +24,7 @@ import type {
 import { formatDistance, haversineKm, totalItems } from '@blanket-run/shared';
 import { ConflictApiError, api } from '../api';
 import { StatusBadge, formatItemsSummary } from '../components/Badges';
+import { useLang } from '../translations';
 
 interface RunsPageProps {
   currentUser: UserProfile;
@@ -88,6 +89,7 @@ export function RunsPage({
   onRefresh,
   onToast,
 }: RunsPageProps) {
+  const { t } = useLang();
   const openRequests = shelters.flatMap((s) =>
     s.requests.filter((r) => r.status === 'OPEN' || r.status === 'PARTIAL')
   );
@@ -222,7 +224,7 @@ export function RunsPage({
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          My Trip ({shownActiveClaims.length})
+          {t('My Trip')} ({shownActiveClaims.length})
         </button>
         <button
           onClick={() => setMode('available')}
@@ -232,7 +234,7 @@ export function RunsPage({
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          Available ({availableBundles.length})
+          {t('Available')} ({availableBundles.length})
         </button>
       </div>
 
@@ -284,11 +286,11 @@ export function RunsPage({
               <div className="flex items-baseline justify-between">
                 <div>
                   <div className="text-base font-semibold text-white">
-                    {myTrip.stops.length} {myTrip.stops.length === 1 ? 'stop' : 'stops'} ·{' '}
+                    {myTrip.stops.length} {t(myTrip.stops.length === 1 ? 'stop' : 'stops')} ·{' '}
                     {formatDistance(myTrip.totalDistanceKm)}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
-                    {myTrip.bundleCount} {myTrip.bundleCount === 1 ? 'bundle' : 'bundles'} · ~
+                    {myTrip.bundleCount} {t(myTrip.bundleCount === 1 ? 'bundle' : 'bundles')} · ~
                     {myTrip.totalEtaMinutes} min
                   </div>
                 </div>
@@ -302,7 +304,7 @@ export function RunsPage({
                     }`}
                   >
                     <Radio className={`h-3 w-3 ${vehicleGpsActive ? 'animate-pulse' : ''}`} />
-                    {vehicleGpsActive ? 'GPS on' : 'GPS'}
+                    {vehicleGpsActive ? t('GPS on') : t('GPS')}
                   </button>
                 )}
               </div>
@@ -311,7 +313,7 @@ export function RunsPage({
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 transition"
               >
                 <Navigation className="h-4 w-4" />
-                Open Navigation
+                {t('Open Navigation')}
               </button>
             </div>
           )}
@@ -382,14 +384,14 @@ export function RunsPage({
                       <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 space-y-2">
                         <div className="flex items-start gap-2 text-xs text-rose-200">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                          <span>Shelter needs changed.</span>
+                          <span>{t('Shelter needs changed.')}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             onClick={() => onOpenReroute(claim)}
                             className="rounded-lg bg-rose-500 py-2 text-xs font-semibold text-white"
                           >
-                            Reroute
+                            {t('Reroute')}
                           </button>
                           <button
                             disabled={busyId === `auto-${claim.id}`}
@@ -397,7 +399,7 @@ export function RunsPage({
                             className="inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-800 py-2 text-xs font-medium text-white hover:bg-zinc-700"
                           >
                             <Sparkles className="h-3 w-3 text-amber-400" />
-                            Auto-fix
+                            {t('Auto-fix')}
                           </button>
                         </div>
                       </div>
@@ -410,14 +412,14 @@ export function RunsPage({
                           onClick={() => onOpenScanner('pickup', claim)}
                           className="flex-1 rounded-xl bg-zinc-100 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-white transition"
                         >
-                          Scan Pickup
+                          {t('Scan Pickup')}
                         </button>
                       ) : (
                         <button
                           onClick={() => onOpenScanner('deliver', claim)}
                           className="flex-1 rounded-xl bg-emerald-500 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 transition"
                         >
-                          Scan Delivery
+                          {t('Scan Delivery')}
                         </button>
                       )}
                       <button
@@ -441,7 +443,7 @@ export function RunsPage({
                           onClick={() => handleCancel(claim)}
                           className="px-2 text-xs text-zinc-500 hover:text-zinc-200"
                         >
-                          Release
+                          {t('Release')}
                         </button>
                       )}
                     </div>
@@ -528,7 +530,7 @@ export function RunsPage({
                       onClick={() => handleClaim(bundle)}
                       className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50 transition"
                     >
-                      {busyId === bundle.id ? 'Claiming...' : 'Claim'}
+                      {busyId === bundle.id ? t('Claiming...') : t('Claim')}
                     </button>
                   </div>
                 );

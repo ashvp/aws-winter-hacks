@@ -74,6 +74,12 @@
   animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
+/* Keep Tamil & Devanagari vowel marks clear and unclipped */
+html:lang(hi),
+html:lang(ta) {
+  line-height: 1.5;
+}
+
 @media print {
   body * {
     visibility: hidden;

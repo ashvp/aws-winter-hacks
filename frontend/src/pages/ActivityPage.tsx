@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import type { CustodyEvent } from '@blanket-run/shared';
 import { formatRelativeTime } from '../components/Badges';
+import { useLang } from '../translations';
 
 export function ActivityPage({ events }: { events: CustodyEvent[] }) {
+  const { t } = useLang();
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? events : events.slice(0, 12);
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-white">Activity</h2>
+      <h2 className="text-lg font-semibold text-white">{t('Activity')}</h2>
 
       <div className="divide-y divide-white/5 rounded-2xl border border-white/10 bg-zinc-900/75 overflow-hidden">
         {visible.map((ev) => (
