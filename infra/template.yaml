@@ -122,6 +122,8 @@ Resources:
   PreTrafficSmokeFunction:
     Type: AWS::Serverless::Function
     Properties:
+      # Required prefix for AWSCodeDeployRoleForLambda managed policy to invoke this hook
+      FunctionName: !Sub CodeDeployHook_${AWS::StackName}_PreTraffic
       CodeUri: ../backend/dist-lambda
       Handler: preTraffic.handler
       Description: CodeDeploy PreTraffic hook that smoke-tests the new Green Lambda version before shifting traffic
