@@ -180,7 +180,7 @@ export function SheltersPage({
                   onClick={() =>
                     onShowQr(
                       s.name,
-                      'Shelter Door QR',
+                      t('Shelter Door QR'),
                       s.doorQrCode,
                       s.doorQrCode.replace('BR:', ''),
                       s.address
@@ -213,7 +213,7 @@ export function SheltersPage({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 id="new-request-title" className="text-base font-semibold text-white">New Request</h3>
+              <h3 id="new-request-title" className="text-base font-semibold text-white">{t('New Request')}</h3>
               <button
                 type="button"
                 aria-label="Close new request modal"
@@ -240,14 +240,14 @@ export function SheltersPage({
                 onChange={(e) => setNewUrgency(e.target.value as Urgency)}
                 className="rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white"
               >
-                <option value="CRITICAL">Urgent</option>
-                <option value="HIGH">High</option>
-                <option value="NORMAL">Normal</option>
+                <option value="CRITICAL">{t('Urgent')}</option>
+                <option value="HIGH">{t('High')}</option>
+                <option value="NORMAL">{t('Normal')}</option>
               </select>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <label className="text-xs text-zinc-400">
-                Blankets
+                {t('Blankets')}
                 <input
                   type="number"
                   min={0}
@@ -257,7 +257,7 @@ export function SheltersPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Adult
+                {t('Adult')}
                 <input
                   type="number"
                   min={0}
@@ -267,7 +267,7 @@ export function SheltersPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Kids
+                {t('Kids')}
                 <input
                   type="number"
                   min={0}
@@ -282,7 +282,7 @@ export function SheltersPage({
               type="submit"
               className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950"
             >
-              {busy ? 'Posting...' : 'Post Request'}
+              {busy ? t('Posting...') : t('Post Request')}
             </button>
           </form>
         </div>
@@ -318,14 +318,14 @@ export function SheltersPage({
               onChange={(e) => setEditUrgency(e.target.value as Urgency)}
               className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white"
             >
-              <option value="CRITICAL">Urgent</option>
-              <option value="HIGH">High</option>
-              <option value="NORMAL">Normal</option>
+              <option value="CRITICAL">{t('Urgent')}</option>
+              <option value="HIGH">{t('High')}</option>
+              <option value="NORMAL">{t('Normal')}</option>
             </select>
 
             <div className="grid grid-cols-3 gap-2">
               <label className="text-xs text-zinc-400">
-                Blankets
+                {t('Blankets')}
                 <input
                   type="number"
                   min={0}
@@ -335,7 +335,7 @@ export function SheltersPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Adult
+                {t('Adult')}
                 <input
                   type="number"
                   min={0}
@@ -345,7 +345,7 @@ export function SheltersPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Kids
+                {t('Kids')}
                 <input
                   type="number"
                   min={0}
@@ -362,14 +362,14 @@ export function SheltersPage({
                 onClick={() => handleSaveEdit(true)}
                 className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-300"
               >
-                Cancel Need
+                {t('Cancel Need')}
               </button>
               <button
                 disabled={busy}
                 onClick={() => handleSaveEdit(false)}
                 className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950"
               >
-                Save
+                {t('Save')}
               </button>
             </div>
           </div>

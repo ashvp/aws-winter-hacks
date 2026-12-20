@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Printer, X, Copy, Check } from 'lucide-react';
 import { useDialogA11y } from './useDialogA11y';
+import { useLang } from '../translations';
 
 interface QrModalProps {
   title: string;
@@ -13,6 +14,7 @@ interface QrModalProps {
 }
 
 export function QrModal({ title, subtitle, qrValue, shortCode, details, onClose }: QrModalProps) {
+  const { t } = useLang();
   const [dataUrl, setDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
@@ -55,7 +57,7 @@ export function QrModal({ title, subtitle, qrValue, shortCode, details, onClose 
           <button
             onClick={onClose}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
-            aria-label="Close QR modal"
+            aria-label={t('Close')}
           >
             <X className="h-5 w-5" />
           </button>
@@ -77,7 +79,7 @@ export function QrModal({ title, subtitle, qrValue, shortCode, details, onClose 
           <div className="mt-2 font-mono text-sm text-zinc-300">{qrValue}</div>
           {details && <p className="mt-1.5 text-xs text-zinc-400">{details}</p>}
           <p className="mt-2 text-[11px] text-zinc-500">
-            Scan with phone camera inside Blanket Run to verify custody & stock.
+            {t('Scan with phone camera inside Blanket Run to verify custody & stock.')}
           </p>
         </div>
 
@@ -87,14 +89,14 @@ export function QrModal({ title, subtitle, qrValue, shortCode, details, onClose 
             className="flex-1 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-zinc-800 px-3 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-700"
           >
             {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-            {copied ? 'Copied' : 'Copy Code'}
+            {copied ? t('Copied') : t('Copy Code')}
           </button>
           <button
             onClick={() => window.print()}
             className="flex-1 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400"
           >
             <Printer className="h-4 w-4" />
-            Print Label
+            {t('Print Label')}
           </button>
         </div>
       </div>

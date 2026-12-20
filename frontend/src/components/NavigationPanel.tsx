@@ -20,6 +20,7 @@ import type {
   NavigationTravelMode,
 } from '@blanket-run/shared';
 import { formatDistance } from '@blanket-run/shared';
+import { useLang } from '../translations';
 
 interface NavigationPanelProps {
   route: NavigationRoute;
@@ -57,6 +58,7 @@ export function NavigationPanel({
   onChangeMode,
   onClose,
 }: NavigationPanelProps) {
+  const { t } = useLang();
   const flatSteps: FlatStep[] = useMemo(
     () =>
       route.legs.flatMap((leg) =>
@@ -162,7 +164,7 @@ export function NavigationPanel({
                     travelMode === m ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {m === 'Walking' ? 'Walk' : m === 'Scooter' ? 'Bike' : 'Car'}
+                  {m === 'Walking' ? t('Walk') : m === 'Scooter' ? t('Bike') : t('Car')}
                 </button>
               ))}
             </div>

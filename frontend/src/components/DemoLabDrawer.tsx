@@ -14,6 +14,7 @@ import {
 import type { RaceSimulationResult, RoutingGraphInfo, SystemInfo } from '@blanket-run/shared';
 import { api } from '../api';
 import { useDialogA11y } from './useDialogA11y';
+import { useLang } from '../translations';
 
 interface DemoLabDrawerProps {
   systemInfo?: SystemInfo;
@@ -36,6 +37,7 @@ export function DemoLabDrawer({
   onToast,
   onNavigateTab,
 }: DemoLabDrawerProps) {
+  const { t } = useLang();
   const [busy, setBusy] = useState<string | null>(null);
   const [raceResult, setRaceResult] = useState<RaceSimulationResult | null>(null);
 
@@ -70,15 +72,15 @@ export function DemoLabDrawer({
           <div className="flex items-center gap-2">
             <FlaskConical className="h-5 w-5 text-amber-400" />
             <div>
-              <h3 id="demo-lab-title" className="font-semibold text-white">Demo Lab & Conflict Simulator</h3>
+              <h3 id="demo-lab-title" className="font-semibold text-white">{t('Demo Lab & Conflict Simulator')}</h3>
               <p className="text-[11px] text-zinc-400">
-                Prove concurrency locking, GPS tracking & mid-route rerouting live
+                {t('Prove concurrency locking, GPS tracking & mid-route rerouting live')}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            aria-label="Close Demo Lab"
+            aria-label={t('Close')}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -88,7 +90,7 @@ export function DemoLabDrawer({
         <div className="space-y-2.5 p-4">
           {systemInfo && (
             <div className="rounded-xl border border-white/10 bg-zinc-950/80 p-2.5 text-[11px] text-zinc-400 space-y-1">
-              <div className="font-semibold text-zinc-300">Active Hybrid Architecture</div>
+              <div className="font-semibold text-zinc-300">{t('Active Hybrid Architecture')}</div>
               <div>
                 PostgreSQL:{' '}
                 <span className="font-mono text-emerald-300">{systemInfo.dbMode}</span>
@@ -135,7 +137,7 @@ export function DemoLabDrawer({
             />
             <div>
               <div className="text-sm font-semibold text-emerald-200">
-                {autopilotOn ? 'Stop Live City Autopilot' : 'Start Live City Autopilot'}
+                {autopilotOn ? t('Stop Live City Autopilot') : t('Start Live City Autopilot')}
               </div>
               <div className="text-xs text-zinc-400">
                 Autonomous volunteers glide along real Amazon Location roads, pack QR bundles, surge demand, and deliver (auto-stops in 3 min).
@@ -161,7 +163,7 @@ export function DemoLabDrawer({
             <Zap className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-amber-200">
-                {busy === 'race' ? 'Running 20-Way Race...' : '1. 20-Way Simultaneous Claim Race'}
+                {busy === 'race' ? 'Running 20-Way Race...' : `1. ${t('20-Way Simultaneous Claim Race')}`}
               </div>
               <div className="text-xs text-zinc-400">
                 Fires 20 volunteers claiming the exact same bundle simultaneously. Proves 1 win, 19 HTTP 409 blocks, 0 oversold.
@@ -237,7 +239,7 @@ export function DemoLabDrawer({
             <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-rose-200">
-                {busy === 'cut' ? 'Updating Need...' : '2. Trigger Mid-Route Shelter Cut'}
+                {busy === 'cut' ? 'Updating Need...' : `2. ${t('Trigger Mid-Route Shelter Cut')}`}
               </div>
               <div className="text-xs text-zinc-400">
                 Another NGO drops supplies mid-route — flags active driver for Reroute / Split.
@@ -264,7 +266,7 @@ export function DemoLabDrawer({
             <Navigation className="h-5 w-5 text-sky-400 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-sky-200">
-                {busy === 'gps' ? 'Sending Ping...' : '3. Move Active Volunteer GPS (+30%)'}
+                {busy === 'gps' ? 'Sending Ping...' : `3. ${t('Move Active Volunteer GPS (+30%)')}`}
               </div>
               <div className="text-xs text-zinc-400">
                 Writes a live coordinate breadcrumb to DynamoDB GPS telemetry store.
@@ -291,7 +293,7 @@ export function DemoLabDrawer({
             <Clock className="h-5 w-5 text-zinc-300 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-zinc-200">
-                4. Expire Pending Claim Leases Now
+                4. {t('Expire Pending Claim Leases Now')}
               </div>
               <div className="text-xs text-zinc-400">
                 Demonstrates auto-releasing ghost/abandoned reservations back to hubs.
@@ -312,7 +314,7 @@ export function DemoLabDrawer({
             className="w-full flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-950 py-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset Demo Scenario
+            {t('Reset Demo Scenario')}
           </button>
         </div>
       </div>

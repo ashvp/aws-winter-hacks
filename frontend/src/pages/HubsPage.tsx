@@ -121,7 +121,7 @@ export function HubsPage({
               : 'bg-zinc-900 text-zinc-400 border border-white/10 hover:text-white'
           }`}
         >
-          All ({bundles.filter((b) => b.status === 'AVAILABLE').length})
+          {t('All')} ({bundles.filter((b) => b.status === 'AVAILABLE').length})
         </button>
         {collectionPoints.map((cp) => (
           <button
@@ -152,7 +152,7 @@ export function HubsPage({
                 <StatusBadge status={b.status} />
               </div>
               <div className="mt-1 text-xs text-zinc-400 truncate">
-                {formatItemsSummary(b.items)} · {b.collectionPointName}
+                {formatItemsSummary(b.items, t)} · {b.collectionPointName}
               </div>
             </div>
 
@@ -195,7 +195,7 @@ export function HubsPage({
             onClick={() => setShowAll((s) => !s)}
             className="w-full py-2 text-xs font-medium text-zinc-400 hover:text-white"
           >
-            {showAll ? 'Show less' : `Show all (${filtered.length})`}
+            {showAll ? t('Show less') : `${t('Show all')} (${filtered.length})`}
           </button>
         )}
       </div>
@@ -216,7 +216,7 @@ export function HubsPage({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 id="pack-modal-title" className="text-base font-semibold text-white">Pack Bundle</h3>
+              <h3 id="pack-modal-title" className="text-base font-semibold text-white">{t('Pack Bundle')}</h3>
               <button
                 type="button"
                 aria-label="Close pack modal"
@@ -241,7 +241,7 @@ export function HubsPage({
 
             <div className="grid grid-cols-3 gap-2">
               <label className="text-xs text-zinc-400">
-                Blankets
+                {t('Blankets')}
                 <input
                   type="number"
                   min={0}
@@ -251,7 +251,7 @@ export function HubsPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Adult
+                {t('Adult')}
                 <input
                   type="number"
                   min={0}
@@ -261,7 +261,7 @@ export function HubsPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Kids
+                {t('Kids')}
                 <input
                   type="number"
                   min={0}
@@ -275,7 +275,7 @@ export function HubsPage({
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Note (optional)"
+              placeholder={t('Note (optional)')}
               className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-600"
             />
 
@@ -284,7 +284,7 @@ export function HubsPage({
               type="submit"
               className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
             >
-              {busy ? 'Creating...' : 'Create & Show QR'}
+              {busy ? t('Creating...') : t('Create & Show QR')}
             </button>
           </form>
         </div>
@@ -305,7 +305,7 @@ export function HubsPage({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 id="recount-modal-title" className="text-base font-semibold text-white">Recount {recounting.shortCode}</h3>
+              <h3 id="recount-modal-title" className="text-base font-semibold text-white">{t('Recount')} {recounting.shortCode}</h3>
               <button
                 aria-label="Close recount modal"
                 onClick={() => setRecounting(null)}
@@ -316,7 +316,7 @@ export function HubsPage({
             </div>
             <div className="grid grid-cols-3 gap-2">
               <label className="text-xs text-zinc-400">
-                Blankets
+                {t('Blankets')}
                 <input
                   type="number"
                   min={0}
@@ -326,7 +326,7 @@ export function HubsPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Adult
+                {t('Adult')}
                 <input
                   type="number"
                   min={0}
@@ -336,7 +336,7 @@ export function HubsPage({
                 />
               </label>
               <label className="text-xs text-zinc-400">
-                Kids
+                {t('Kids')}
                 <input
                   type="number"
                   min={0}
@@ -351,7 +351,7 @@ export function HubsPage({
               onClick={handleRecountSave}
               className="w-full rounded-xl bg-zinc-100 py-2.5 text-sm font-semibold text-zinc-950"
             >
-              Save Count
+              {t('Save Count')}
             </button>
           </div>
         </div>

@@ -9,25 +9,25 @@ export function ImpactPage({ impact }: { impact: ImpactStats }) {
     {
       label: t('Items Delivered'),
       value: impact.totalDelivered,
-      sub: `${impact.blanketsDelivered} ${t('Blankets').toLowerCase()} · ${impact.jacketsDelivered} jackets`,
+      sub: `${impact.blanketsDelivered} ${t('blankets')} · ${impact.jacketsDelivered} ${t('jackets')}`,
       accent: 'text-emerald-300',
     },
     {
       label: t('In Transit'),
       value: impact.itemsInTransit,
-      sub: `${impact.activeRuns} active · ${impact.itemsAvailable} ${t('Ready').toLowerCase()}`,
+      sub: `${impact.activeRuns} ${t('active')} · ${impact.itemsAvailable} ${t('Ready').toLowerCase()}`,
       accent: 'text-sky-300',
     },
     {
       label: t('Double-Claims Blocked'),
       value: impact.conflictsPrevented,
-      sub: `${impact.leasesAutoReleased} expired auto-released`,
+      sub: `${impact.leasesAutoReleased} ${t('expired auto-released')}`,
       accent: 'text-amber-300',
     },
     {
       label: t('Mid-Route Reroutes'),
       value: impact.reroutesCompleted,
-      sub: `${impact.completedDeliveries} completed`,
+      sub: `${impact.completedDeliveries} ${t('completed')}`,
       accent: 'text-violet-300',
     },
   ];

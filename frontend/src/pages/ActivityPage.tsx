@@ -21,7 +21,7 @@ export function ActivityPage({ events }: { events: CustodyEvent[] }) {
                 {ev.eventType.replace(/_/g, ' ').toLowerCase()}
               </span>
               <span className="text-[11px] text-zinc-500 shrink-0">
-                {formatRelativeTime(ev.createdAt)}
+                {formatRelativeTime(ev.createdAt, t)}
               </span>
             </div>
             <p className="text-xs text-zinc-400 leading-relaxed">{ev.message}</p>
@@ -34,7 +34,7 @@ export function ActivityPage({ events }: { events: CustodyEvent[] }) {
           onClick={() => setShowAll((s) => !s)}
           className="w-full py-2 text-xs font-medium text-zinc-400 hover:text-white"
         >
-          {showAll ? 'Show less' : `Show all (${events.length})`}
+          {showAll ? t('Show less') : `${t('Show all')} (${events.length})`}
         </button>
       )}
     </div>

@@ -15,6 +15,7 @@ import { totalItems } from '@blanket-run/shared';
 import { api } from '../api';
 import { ItemPills, StatusBadge, formatRelativeTime } from './Badges';
 import { useDialogA11y } from './useDialogA11y';
+import { useLang } from '../translations';
 
 interface QrScannerModalProps {
   currentUser: UserProfile;
@@ -37,6 +38,7 @@ export function QrScannerModal({
   onRefresh,
   onToast,
 }: QrScannerModalProps) {
+  const { t } = useLang();
   const [manualCode, setManualCode] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -251,22 +253,22 @@ export function QrScannerModal({
           <div>
             <h3 id="qr-scanner-title" className="font-semibold text-white">
               {initialMode === 'pickup'
-                ? `Verify Pickup QR (${initialClaim?.bundleShortCode})`
+                ? `${t('Verify Pickup QR')} (${initialClaim?.bundleShortCode})`
                 : initialMode === 'deliver'
-                  ? `Verify Delivery QR (${initialClaim?.bundleShortCode})`
-                  : 'Scan Bundle or Shelter QR'}
+                  ? `${t('Verify Delivery QR')} (${initialClaim?.bundleShortCode})`
+                  : t('Scan Bundle or Shelter QR')}
             </h3>
             <p className="text-xs text-zinc-400">
               {initialMode === 'pickup'
-                ? 'Scan the bag sticker to start IN_TRANSIT & GPS tracking'
+                ? t('Scan the bag sticker to start IN_TRANSIT & GPS tracking')
                 : initialMode === 'deliver'
-                  ? 'Scan either the bag QR OR the shelter door QR'
-                  : 'Check contents, custody trail, or claim on the spot'}
+                  ? t('Scan either the bag QR OR the shelter door QR')
+                  : t('Check contents, custody trail, or claim on the spot')}
             </p>
           </div>
           <button
             onClick={handleClose}
-            aria-label="Close scanner"
+            aria-label={t('Close')}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -281,14 +283,14 @@ export function QrScannerModal({
               <div className="flex flex-col items-center justify-center gap-2 py-6 px-4 text-center">
                 <Camera className="h-8 w-8 text-amber-400" />
                 <p className="text-xs text-zinc-400">
-                  Use your phone camera to scan printed QR labels, or type the short code below.
+                  {t('Use your phone camera to scan printed QR labels, or type the short code below.')}
                 </p>
                 <button
                   onClick={startCamera}
                   className="mt-1 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-400"
                 >
                   <Camera className="h-4 w-4" />
-                  Start Camera Scanner
+                  {t('Start Camera Scanner')}
                 </button>
               </div>
             )}
@@ -299,7 +301,7 @@ export function QrScannerModal({
                   className="inline-flex min-h-[36px] items-center gap-1 text-xs text-zinc-300 hover:text-white"
                 >
                   <CameraOff className="h-3.5 w-3.5" />
-                  Stop camera
+                  {t('Stop camera')}
                 </button>
               </div>
             )}
@@ -315,11 +317,11 @@ export function QrScannerModal({
           {initialMode === 'pickup' && initialClaim && (
             <div className="rounded-xl border border-white/10 bg-zinc-800/50 p-3 space-y-2">
               <div className="text-xs font-semibold text-zinc-300">
-                Confirm Actual Physical Count (reconciles variance)
+                {t('Confirm Actual Physical Count (reconciles variance)')}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <label className="text-[11px] text-zinc-400">
-                  Blankets
+                  {t('Blankets')}
                   <input
                     type="number"
                     min={0}
@@ -329,7 +331,7 @@ export function QrScannerModal({
                   />
                 </label>
                 <label className="text-[11px] text-zinc-400">
-                  Adult Jkt
+                  {t('Adult Jkt')}
                   <input
                     type="number"
                     min={0}
@@ -339,7 +341,7 @@ export function QrScannerModal({
                   />
                 </label>
                 <label className="text-[11px] text-zinc-400">
-                  Kids Jkt
+                  {t('Kids Jkt')}
                   <input
                     type="number"
                     min={0}
@@ -356,11 +358,11 @@ export function QrScannerModal({
           {initialMode === 'deliver' && initialClaim && (
             <div className="rounded-xl border border-white/10 bg-zinc-800/50 p-3 space-y-2">
               <div className="text-xs font-semibold text-zinc-300">
-                Quantity Dropped at {initialClaim.targetShelterName} (lower to split load)
+                {t('Quantity Dropped')} · {initialClaim.targetShelterName}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <label className="text-[11px] text-zinc-400">
-                  Blankets (/{initialClaim.carry.blankets})
+                  {t('Blankets')} (/{initialClaim.carry.blankets})
                   <input
                     type="number"
                     min={0}
@@ -375,7 +377,7 @@ export function QrScannerModal({
                   />
                 </label>
                 <label className="text-[11px] text-zinc-400">
-                  Adult (/{initialClaim.carry.adultJackets})
+                  {t('Adult')} (/{initialClaim.carry.adultJackets})
                   <input
                     type="number"
                     min={0}
@@ -390,7 +392,7 @@ export function QrScannerModal({
                   />
                 </label>
                 <label className="text-[11px] text-zinc-400">
-                  Kids (/{initialClaim.carry.kidsJackets})
+                  {t('Kids')} (/{initialClaim.carry.kidsJackets})
                   <input
                     type="number"
                     min={0}
@@ -407,7 +409,7 @@ export function QrScannerModal({
               </div>
               {isSplitSelected && (
                 <label className="block pt-1 text-[11px] text-amber-300">
-                  Send remaining items to shelter:
+                  {t('Send remaining items to shelter:')}
                   <select
                     value={nextTargetReqId}
                     onChange={(e) => setNextTargetReqId(e.target.value)}
@@ -417,7 +419,7 @@ export function QrScannerModal({
                       .filter((r) => r.id !== initialClaim.targetRequestId)
                       .map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.shelterName} ({r.urgency} · needs {totalItems(r.remaining)})
+                          {r.shelterName} ({t(r.urgency === 'CRITICAL' ? 'Urgent' : r.urgency === 'HIGH' ? 'High' : 'Normal')} · {t('needs')} {totalItems(r.remaining)})
                         </option>
                       ))}
                   </select>
@@ -439,7 +441,7 @@ export function QrScannerModal({
               <input
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
-                placeholder="Type B101 or BR:SHL-YAMUNA"
+                placeholder={t('Type B101 or BR:SHL-YAMUNA')}
                 aria-label="Bundle or shelter QR code"
                 className="w-full rounded-xl border border-white/10 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
               />
@@ -449,14 +451,14 @@ export function QrScannerModal({
               disabled={busy || !manualCode.trim()}
               className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
             >
-              {busy ? '...' : initialMode === 'lookup' ? 'Lookup' : 'Verify'}
+              {busy ? '...' : initialMode === 'lookup' ? t('Lookup') : t('Verify')}
             </button>
           </form>
 
           {/* 1-tap demo QR simulation chips */}
           <div>
             <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Quick Demo Scan Chips
+              {t('Quick Demo Scan Chips')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {quickChips.map((chip) => (
@@ -522,7 +524,7 @@ export function QrScannerModal({
                     disabled={busy}
                     className="w-full min-h-[44px] rounded-xl bg-amber-500 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-400"
                   >
-                    Claim This Bundle Now
+                    {t('Claim This Bundle Now')}
                   </button>
                 </div>
               )}
@@ -530,7 +532,7 @@ export function QrScannerModal({
               {scanResult.events && scanResult.events.length > 0 && (
                 <div className="border-t border-white/10 pt-2.5 space-y-1.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Chain of Custody Timeline
+                    {t('Chain of Custody Timeline')}
                   </div>
                   {scanResult.events.slice(0, 5).map((ev) => (
                     <div key={ev.id} className="flex items-start gap-2 text-xs">
@@ -538,7 +540,7 @@ export function QrScannerModal({
                       <div className="min-w-0">
                         <span className="text-zinc-200">{ev.message}</span>
                         <span className="ml-1.5 text-[10px] text-zinc-500">
-                          {formatRelativeTime(ev.createdAt)}
+                          {formatRelativeTime(ev.createdAt, t)}
                         </span>
                       </div>
                     </div>

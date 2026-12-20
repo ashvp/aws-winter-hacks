@@ -1,16 +1,17 @@
 import type { BundleStatus, ClaimStatus, ItemCounts, Urgency } from '@blanket-run/shared';
 import { useLang } from '../translations';
 
-export function formatItemsSummary(items: ItemCounts): string {
+export function formatItemsSummary(items: ItemCounts, t?: (english: string) => string): string {
+  const tr = t ?? ((s: string) => s);
   const parts: string[] = [];
   if (items.blankets > 0) {
-    parts.push(`${items.blankets} ${items.blankets === 1 ? 'blanket' : 'blankets'}`);
+    parts.push(`${items.blankets} ${tr(items.blankets === 1 ? 'blanket' : 'blankets')}`);
   }
   const jackets = items.adultJackets + items.kidsJackets;
   if (jackets > 0) {
-    parts.push(`${jackets} ${jackets === 1 ? 'jacket' : 'jackets'}`);
+    parts.push(`${jackets} ${tr(jackets === 1 ? 'jacket' : 'jackets')}`);
   }
-  return parts.length > 0 ? parts.join(' · ') : '0 items';
+  return parts.length > 0 ? parts.join(' · ') : tr('0 items');
 }
 
 export function UrgencyBadge({ urgency }: { urgency: Urgency }) {
@@ -73,17 +74,18 @@ export function StatusBadge({ status }: { status: BundleStatus | ClaimStatus | s
 }
 
 export function ItemPills({ items, compact = false }: { items: ItemCounts; compact?: boolean }) {
+  const { t } = useLang();
   const size = compact ? 'text-xs' : 'text-sm';
   return (
     <p className={`${size} text-zinc-400`}>
-      {formatItemsSummary(items)}
+      {formatItemsSummary(items, t)}
     </p>
   );
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, t?: (english: string) => string): string {
   const diffSec = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
-  if (diffSec < 10) return 'now';
+  if (diffSec < 10) return t ? t('now') : 'now';
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.round(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m ago`;

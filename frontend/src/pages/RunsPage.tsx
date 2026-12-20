@@ -269,7 +269,7 @@ export function RunsPage({
       {batchSummary && (
         <div className="rounded-2xl border border-white/10 bg-zinc-900 p-3.5 flex items-center justify-between text-xs text-zinc-200">
           <span>
-            {batchSummary.claimedCount} added · {batchSummary.conflictCount} skipped
+            {batchSummary.claimedCount} {t('added')} · {batchSummary.conflictCount} {t('skipped')}
           </span>
           <button onClick={() => setBatchSummary(null)} className="text-zinc-400 hover:text-white">
             <X className="h-4 w-4" />
@@ -321,12 +321,12 @@ export function RunsPage({
           {/* 3. Active Bundle Cards (max 4 visible) */}
           {shownActiveClaims.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 py-10 px-4 text-center space-y-3">
-              <p className="text-sm text-zinc-400">No active runs yet.</p>
+              <p className="text-sm text-zinc-400">{t('No active runs yet.')}</p>
               <button
                 onClick={() => setMode('available')}
                 className="rounded-xl bg-zinc-800 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-700"
               >
-                Browse available bundles
+                {t('Browse available bundles')}
               </button>
             </div>
           ) : (
@@ -361,7 +361,7 @@ export function RunsPage({
                           {claim.bundleShortCode} → {claim.targetShelterName}
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
-                          <span>{formatItemsSummary(claim.carry)}</span>
+                          <span>{formatItemsSummary(claim.carry, t)}</span>
                           {claim.status === 'RESERVED' && claim.leaseExpiresAt && (
                             <>
                               <span>·</span>
@@ -456,7 +456,7 @@ export function RunsPage({
                   onClick={() => setShowAllActive((v) => !v)}
                   className="w-full py-2 text-xs font-medium text-zinc-400 hover:text-white"
                 >
-                  {showAllActive ? 'Show less' : `Show all (${shownActiveClaims.length})`}
+                  {showAllActive ? t('Show less') : `${t('Show all')} (${shownActiveClaims.length})`}
                 </button>
               )}
             </div>
@@ -469,7 +469,7 @@ export function RunsPage({
         <div className="space-y-3">
           {availableBundles.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 py-10 text-center text-sm text-zinc-400">
-              All bundles are claimed.
+              {t('All bundles are claimed.')}
             </div>
           ) : (
             <>
@@ -494,7 +494,7 @@ export function RunsPage({
                           </span>
                         </div>
                         <div className="text-xs text-zinc-400 mt-0.5">
-                          {formatItemsSummary(bundle.items)}
+                          {formatItemsSummary(bundle.items, t)}
                         </div>
                       </div>
                       <button
@@ -520,7 +520,7 @@ export function RunsPage({
                     >
                       {openRequests.map((r) => (
                         <option key={r.id} value={r.id}>
-                          To: {r.shelterName} (needs {totalItems(r.remaining)})
+                          {t('To:')} {r.shelterName} ({t('needs')} {totalItems(r.remaining)})
                         </option>
                       ))}
                     </select>
@@ -541,7 +541,7 @@ export function RunsPage({
                   onClick={() => setShowAllAvail((v) => !v)}
                   className="w-full py-2 text-xs font-medium text-zinc-400 hover:text-white"
                 >
-                  {showAllAvail ? 'Show less' : `Show all (${availableBundles.length})`}
+                  {showAllAvail ? t('Show less') : `${t('Show all')} (${availableBundles.length})`}
                 </button>
               )}
             </>
@@ -557,7 +557,7 @@ export function RunsPage({
             onClick={handleBatchClaim}
             className="pointer-events-auto flex items-center gap-3 rounded-full bg-amber-500 px-5 py-3 text-sm font-semibold text-zinc-950 shadow-2xl hover:bg-amber-400"
           >
-            {busyId === 'BATCH' ? 'Claiming...' : `Claim ${tripCartIds.length} to Trip`}
+            {busyId === 'BATCH' ? t('Claiming...') : `${tripCartIds.length} · ${t('Claim to Trip')}`}
           </button>
         </div>
       )}

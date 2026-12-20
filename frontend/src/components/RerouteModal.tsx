@@ -5,6 +5,7 @@ import { formatDistance } from '@blanket-run/shared';
 import { api } from '../api';
 import { ItemPills, UrgencyBadge } from './Badges';
 import { useDialogA11y } from './useDialogA11y';
+import { useLang } from '../translations';
 
 interface RerouteModalProps {
   claim: Claim;
@@ -23,6 +24,7 @@ export function RerouteModal({
   onOpenSplitDeliver,
   onToast,
 }: RerouteModalProps) {
+  const { t } = useLang();
   const [data, setData] = useState<RerouteOptionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -90,7 +92,7 @@ export function RerouteModal({
             <GitFork className="h-5 w-5 text-rose-400" />
             <div>
               <h3 id="reroute-modal-title" className="font-semibold text-white">
-                {claim.pickedUpAt ? 'Mid-Route Reroute' : 'Pre-Pickup Reassign'} ({claim.bundleShortCode})
+                {claim.pickedUpAt ? t('Mid-Route Reroute') : t('Pre-Pickup Reassign')} ({claim.bundleShortCode})
               </h3>
               <p className="text-xs text-zinc-400">
                 Floyd-Warshall APSP detour ranking {claim.pickedUpAt ? 'from live GPS' : 'from hub'}
@@ -155,7 +157,7 @@ export function RerouteModal({
                   <div>
                     <div className="flex items-center gap-1.5 text-sm font-semibold text-amber-200">
                       <Split className="h-4 w-4" />
-                      Split Delivery with {claim.targetShelterName}
+                      {t('Split Delivery')} · {claim.targetShelterName}
                     </div>
                     <div className="mt-1 text-xs text-amber-100/80">
                       They still need {data.originalRemaining.blankets}B /{' '}
@@ -168,11 +170,11 @@ export function RerouteModal({
 
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Nearby Shelters Needing Your Items
+                  {t('Nearby Shelters Needing Your Items')}
                 </div>
                 {data?.options.length === 0 && (
                   <div className="rounded-xl border border-white/10 p-4 text-center text-xs text-zinc-400">
-                    No other open requests match these items right now.
+                    {t('No other open requests match these items right now.')}
                   </div>
                 )}
                 {data?.options.map((opt, idx) => (
@@ -190,12 +192,12 @@ export function RerouteModal({
                           <span className="font-semibold text-white">{opt.shelterName}</span>
                           {idx === 0 && (
                             <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                              BEST MATCH
+                              {t('BEST MATCH')}
                             </span>
                           )}
                           {opt.alreadyOnRoute && (
                             <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
-                              0 km detour · ON YOUR ROUTE
+                              {t('0 km detour · ON YOUR ROUTE')}
                             </span>
                           )}
                         </div>
@@ -228,8 +230,8 @@ export function RerouteModal({
                       className="mt-2.5 w-full min-h-[44px] rounded-xl bg-emerald-500 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
                     >
                       {busy === opt.requestId
-                        ? 'Redirecting...'
-                        : `Redirect Run to ${opt.shelterName}`}
+                        ? t('Redirecting...')
+                        : `${t('Redirect Run')} → ${opt.shelterName}`}
                     </button>
                   </div>
                 ))}
@@ -241,7 +243,7 @@ export function RerouteModal({
                 className="w-full flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-zinc-800 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Return Bundle to {claim.collectionPointName}
+                {t('Return Bundle')} → {claim.collectionPointName}
               </button>
             </>
           )}
