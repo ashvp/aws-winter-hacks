@@ -42,6 +42,10 @@ Globals:
         AWS_LOCATION_API_KEY: !Ref AwsLocationApiKey
         AWS_LOCATION_MAP_STYLE: !Ref AwsLocationMapStyle
         AWS_LOCATION_ROUTES_ENABLED: 'true'
+        AUTH_STRICT: 'true'
+        AUTH_JWT_SECRET: !Sub '${AWS::StackId}-blanket-run-jwt-v1'
+        PROOF_BUCKET_NAME: !Ref BlanketRunProofBucket
+        ALERTS_TOPIC_ARN: !Ref BlanketRunAlertsTopic
 
 Resources:
   BlanketRunGpsTable:
@@ -62,6 +66,41 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  BlanketRunProofBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireProofsAfter30Days
+            Status: Enabled
+            ExpirationInDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - '*'
+            AllowedMethods:
+              - PUT
+              - GET
+            AllowedHeaders:
+              - '*'
+            MaxAge: 3600
+
+  BlanketRunAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Blanket Run Alerts
 
   BlanketRunHttpApi:
     Type: AWS::Serverless::HttpApi
@@ -106,6 +145,15 @@ Resources:
                 - geo-maps:GetTile
                 - geo-maps:GetStyleDescriptor
               Resource: '*'
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+              Resource: !Sub '${BlanketRunProofBucket.Arn}/*'
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref BlanketRunAlertsTopic
       Events:
         ApiProxy:
           Type: HttpApi
@@ -189,3 +237,9 @@ Outputs:
   LiveLambdaAliasArn:
     Description: Blue-Green live alias ARN protected by CodeDeploy PreTraffic hook & CloudWatch rollback alarm
     Value: !Sub ${BlanketRunApiFunction.Arn}:live
+  ProofBucketName:
+    Description: Private encrypted S3 bucket for delivery/pickup photo proof uploads
+    Value: !Ref BlanketRunProofBucket
+  AlertsTopicArn:
+    Description: Amazon SNS topic for urgent shelter requests, mid-route reroutes, and overdue escalations
+    Value: !Ref BlanketRunAlertsTopic

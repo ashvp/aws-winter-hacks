@@ -1,5 +1,6 @@
 import { exec, query, withTransaction } from './pgClient.js';
 import { putPing, resetLocalStore } from './gpsStore.js';
+import { SEEDED_ACCOUNTS, hashPassword } from '../services/authService.js';
 
 // Embedded SQL keeps the Lambda bundle self-contained without needing runtime file reads.
 const SCHEMA_SQL = `
@@ -24,7 +25,11 @@ $$;
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('VOLUNTEER', 'HUB', 'SHELTER')),
+  username TEXT UNIQUE,
+  password_hash TEXT,
+  totp_secret TEXT,
+  totp_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  role TEXT NOT NULL CHECK (role IN ('VOLUNTEER', 'HUB', 'SHELTER', 'COORDINATOR')),
   phone TEXT NOT NULL,
   zone TEXT NOT NULL,
   collection_point_id TEXT,
@@ -106,9 +111,34 @@ CREATE TABLE IF NOT EXISTS claims (
   reroute_reason TEXT,
   last_lat DOUBLE PRECISION,
   last_lng DOUBLE PRECISION,
+  pickup_pin TEXT,
+  delivery_pin TEXT,
+  pin_attempts INTEGER NOT NULL DEFAULT 0,
+  proof_url TEXT,
   idempotency_key TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_receipts (
+  idempotency_key TEXT PRIMARY KEY,
+  actor_id TEXT,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  response_body JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS delivery_proofs (
+  id TEXT PRIMARY KEY,
+  claim_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'DELIVERY')),
+  storage_key TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS custody_events (
@@ -139,9 +169,76 @@ CREATE INDEX IF NOT EXISTS idx_custody_events_bundle ON custody_events(bundle_id
 
 let migrated = false;
 
+async function ensureIdempotentUpgrades(): Promise<void> {
+  // Safely upgrade existing live RDS PostgreSQL tables without losing any data.
+  await exec(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('VOLUNTEER', 'HUB', 'SHELTER', 'COORDINATOR'));
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(LOWER(username)) WHERE username IS NOT NULL;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS pickup_pin TEXT;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS delivery_pin TEXT;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS pin_attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS proof_url TEXT;
+  `);
+}
+
+async function ensureSeededAuthBackfill(): Promise<void> {
+  for (const acct of SEEDED_ACCOUNTS) {
+    const pwHash = hashPassword(acct.password);
+    const existing = await query<{ id: string; password_hash: string | null }>(
+      'SELECT id, password_hash FROM users WHERE id = $1',
+      [acct.id]
+    );
+    if (existing.rows.length === 0) {
+      await query(
+        `
+        INSERT INTO users
+          (id, name, username, password_hash, totp_secret, totp_enabled, role, phone, zone, collection_point_id, shelter_id)
+        VALUES
+          ($1, $2, $3, $4, $5, TRUE, $6, $7, $8, $9, $10)
+        ON CONFLICT (id) DO NOTHING
+        `,
+        [
+          acct.id,
+          acct.name,
+          acct.username,
+          pwHash,
+          acct.totpSecret,
+          acct.role,
+          acct.phone,
+          acct.zone,
+          acct.collectionPointId,
+          acct.shelterId,
+        ]
+      );
+    } else if (!existing.rows[0].password_hash) {
+      await query(
+        `
+        UPDATE users
+        SET username = COALESCE(username, $1),
+            password_hash = $2,
+            totp_secret = COALESCE(totp_secret, $3),
+            totp_enabled = TRUE
+        WHERE id = $4
+        `,
+        [acct.username, pwHash, acct.totpSecret, acct.id]
+      );
+    }
+  }
+  await query(
+    `UPDATE claims SET pickup_pin = COALESCE(pickup_pin, '4821'), delivery_pin = COALESCE(delivery_pin, '7394') WHERE id = 'clm-demo-1'`
+  );
+}
+
 export async function runMigrations(): Promise<void> {
   if (migrated) return;
   await exec(SCHEMA_SQL);
+  await ensureIdempotentUpgrades();
+  await ensureSeededAuthBackfill();
   migrated = true;
 }
 
@@ -149,7 +246,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   await runMigrations();
 
   if (!forceReset) {
-    const existing = await query<{ count: string }>('SELECT COUNT(*)::text AS count FROM users');
+    const existing = await query<{ count: string }>('SELECT COUNT(*)::text AS count FROM collection_points');
     if (Number(existing.rows[0]?.count ?? 0) > 0) {
       return;
     }
@@ -157,6 +254,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
 
   await withTransaction(async (tx) => {
     if (forceReset) {
+      await tx.query('DELETE FROM delivery_proofs');
+      await tx.query('DELETE FROM idempotency_receipts');
       await tx.query('DELETE FROM custody_events');
       await tx.query('DELETE FROM claims');
       await tx.query('DELETE FROM bundles');
@@ -166,14 +265,30 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       await tx.query('DELETE FROM users');
     }
 
-    // 1. Users (quick role & user switcher personas)
-    await tx.query(`
-      INSERT INTO users (id, name, role, phone, zone, collection_point_id, shelter_id) VALUES
-        ('vol-aarav', 'Aarav Sharma', 'VOLUNTEER', '+91 98101 22410', 'Central Delhi', NULL, NULL),
-        ('vol-priya', 'Priya Nair', 'VOLUNTEER', '+91 98102 33981', 'South Delhi', NULL, NULL),
-        ('hub-meera', 'Meera Joshi', 'HUB', '+91 98103 44215', 'Central Delhi', 'cp-cp', NULL),
-        ('shl-kabir', 'Kabir Verma', 'SHELTER', '+91 98104 55109', 'East Delhi', NULL, 'shl-yamuna')
-    `);
+    // 1. Seeded Users (Auth + TOTP MFA + RBAC personas)
+    for (const acct of SEEDED_ACCOUNTS) {
+      await tx.query(
+        `
+        INSERT INTO users
+          (id, name, username, password_hash, totp_secret, totp_enabled, role, phone, zone, collection_point_id, shelter_id)
+        VALUES
+          ($1, $2, $3, $4, $5, TRUE, $6, $7, $8, $9, $10)
+        ON CONFLICT (id) DO NOTHING
+        `,
+        [
+          acct.id,
+          acct.name,
+          acct.username,
+          hashPassword(acct.password),
+          acct.totpSecret,
+          acct.role,
+          acct.phone,
+          acct.zone,
+          acct.collectionPointId,
+          acct.shelterId,
+        ]
+      );
+    }
 
     // 2. Collection Points (Delhi NCR Winter Drive Hubs)
     await tx.query(`
@@ -229,9 +344,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     await tx.query(
       `
       INSERT INTO claims
-        (id, bundle_id, volunteer_id, target_request_id, status, carry_blankets, carry_adult_jackets, carry_kids_jackets, lease_expires_at, picked_up_at, delivered_at, reroute_reason, last_lat, last_lng, created_at, updated_at)
+        (id, bundle_id, volunteer_id, target_request_id, status, carry_blankets, carry_adult_jackets, carry_kids_jackets, lease_expires_at, picked_up_at, delivered_at, reroute_reason, last_lat, last_lng, pickup_pin, delivery_pin, pin_attempts, created_at, updated_at)
       VALUES
-        ('clm-demo-1', 'bndl-106', 'vol-aarav', 'req-yamuna', 'IN_TRANSIT', 10, 4, 4, NULL, $1, NULL, NULL, 28.6410, 77.2365, $2, $3)
+        ('clm-demo-1', 'bndl-106', 'vol-aarav', 'req-yamuna', 'IN_TRANSIT', 10, 4, 4, NULL, $1, NULL, NULL, 28.6410, 77.2365, '4821', '7394', 0, $2, $3)
       `,
       [minAgo(12), minAgo(20), minAgo(2)]
     );

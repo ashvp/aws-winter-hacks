@@ -18,11 +18,13 @@ export function mapUserRow(r: Record<string, unknown>): UserProfile {
   return {
     id: String(r.id),
     name: String(r.name),
+    username: r.username ? String(r.username) : undefined,
     role: r.role as UserProfile['role'],
     phone: String(r.phone),
     zone: String(r.zone),
     collectionPointId: r.collection_point_id ? String(r.collection_point_id) : null,
     shelterId: r.shelter_id ? String(r.shelter_id) : null,
+    totpEnabled: r.totp_enabled != null ? Boolean(r.totp_enabled) : undefined,
   };
 }
 
@@ -113,6 +115,10 @@ export function mapClaimRow(r: Record<string, unknown>): Claim {
     rerouteReason: r.reroute_reason ? String(r.reroute_reason) : null,
     lastLat: r.last_lat != null ? Number(r.last_lat) : null,
     lastLng: r.last_lng != null ? Number(r.last_lng) : null,
+    pickupPin: r.pickup_pin ? String(r.pickup_pin) : null,
+    deliveryPin: r.delivery_pin ? String(r.delivery_pin) : null,
+    pinAttempts: r.pin_attempts != null ? Number(r.pin_attempts) : 0,
+    proofUrl: r.proof_url ? String(r.proof_url) : null,
     createdAt: toIso(r.created_at),
     updatedAt: toIso(r.updated_at),
   };

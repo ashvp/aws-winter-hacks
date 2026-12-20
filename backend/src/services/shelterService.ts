@@ -10,6 +10,7 @@ import { totalItems } from '@blanket-run/shared';
 import { query, withTransaction } from '../db/pgClient.js';
 import { AppError } from '../errors.js';
 import { mapShelterRequestRow, mapShelterRow } from './mappers.js';
+import { publishAlert } from './snsService.js';
 
 export async function listSheltersAndRequests(): Promise<ShelterWithRequests[]> {
   const [shelterRes, reqRes] = await Promise.all([
@@ -123,7 +124,15 @@ export async function createShelterRequest(
       `,
       [id]
     );
-    return mapShelterRequestRow(createdRes.rows[0]);
+    const result = mapShelterRequestRow(createdRes.rows[0]);
+    if (result.urgency === 'CRITICAL') {
+      publishAlert(
+        `URGENT Need: ${result.shelterName}`,
+        `${result.shelterName} needs ${result.needed.blankets} blankets, ${result.needed.adultJackets} adult & ${result.needed.kidsJackets} kids jackets.`,
+        { requestId: result.id }
+      ).catch(() => undefined);
+    }
+    return result;
   });
 }
 
@@ -363,8 +372,16 @@ export async function updateShelterRequest(
       [input.requestId]
     );
 
+    const mapped = mapShelterRequestRow(updatedRes.rows[0]);
+    if (flaggedClaimIds.length > 0) {
+      publishAlert(
+        `Reroute Needed: ${mapped.shelterName}`,
+        `${flaggedClaimIds.length} active run(s) flagged REROUTE_NEEDED after ${mapped.shelterName} updated demand.`,
+        { requestId: mapped.id, flaggedClaimIds }
+      ).catch(() => undefined);
+    }
     return {
-      request: mapShelterRequestRow(updatedRes.rows[0]),
+      request: mapped,
       flaggedClaimIds,
     };
   });

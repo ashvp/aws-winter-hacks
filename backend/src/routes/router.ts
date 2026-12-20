@@ -5,7 +5,22 @@ import { getAllActiveLocations, getGpsStoreMode, getTrailByRun } from '../db/gps
 import { resetAndSeed, seedDatabase } from '../db/migrate.js';
 import { getDbMode } from '../db/pgClient.js';
 import { AppError } from '../errors.js';
+import {
+  filterClaimsForActor,
+  filterLocationsForActor,
+  getTotpSetupForUser,
+  loginUser,
+  registerUser,
+  requireAuth,
+  requireRole,
+  resolveActorFromHeaders,
+  verifyTotpEnrollment,
+} from '../services/authService.js';
+import { computeDispatchPlan } from '../services/dispatchService.js';
+import { withIdempotency } from '../services/idempotencyService.js';
 import { getImpactStats, runIntegrityCheck } from '../services/impactService.js';
+import { createProofUploadUrl, getProofMode, recordClaimProof } from '../services/proofService.js';
+import { getAlertsMode } from '../services/snsService.js';
 import { enrichSheltersWithWeather } from '../services/weatherService.js';
 import {
   autoRerouteClaim,
@@ -38,7 +53,6 @@ import {
 } from '../services/awsLocationService.js';
 import {
   createBundle,
-  getUserById,
   listBundles,
   listCollectionPoints,
   listCustodyEvents,
@@ -230,6 +244,37 @@ const qrScanSchema = z.object({
   code: z.string().min(1),
 });
 
+const loginSchema = z.object({
+  username: z.string().min(1).max(64),
+  password: z.string().min(1).max(128),
+  totpCode: z.string().max(16).optional(),
+});
+
+const registerSchema = z.object({
+  name: z.string().min(2).max(80),
+  username: z.string().min(3).max(32),
+  password: z.string().min(8).max(128),
+  role: z.enum(['VOLUNTEER', 'HUB', 'SHELTER']).default('VOLUNTEER'),
+  phone: z.string().max(30).optional(),
+  zone: z.string().max(60).optional(),
+});
+
+const totpVerifySchema = z.object({
+  code: z.string().min(6).max(12),
+});
+
+const proofUploadUrlSchema = z.object({
+  claimId: z.string().min(1),
+  kind: z.enum(['PICKUP', 'DELIVERY']),
+  contentType: z.string().max(64).optional(),
+});
+
+const recordProofSchema = z.object({
+  kind: z.enum(['PICKUP', 'DELIVERY']),
+  storageKey: z.string().min(1).max(250),
+  contentType: z.string().max(64).optional(),
+});
+
 let booted = false;
 async function ensureBooted(): Promise<void> {
   if (!booted) {
@@ -249,8 +294,8 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
     await ensureBooted();
     const path = req.path.replace(/\/+$/, '') || '/';
     const method = req.method.toUpperCase();
-    const actorId = getHeader(req.headers, 'x-user-id') || 'vol-aarav';
     const idempotencyKey = getHeader(req.headers, 'x-idempotency-key') || undefined;
+    const { user: optionalActor } = await resolveActorFromHeaders(req.headers);
 
     // Health
     if (method === 'GET' && path === '/api/health') {
@@ -260,10 +305,50 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
           ok: true,
           dbMode: await getDbMode(),
           gpsStoreMode: getGpsStoreMode(),
+          authStrict: process.env.AUTH_STRICT === 'true',
+          proofMode: getProofMode(),
+          alertsMode: getAlertsMode(),
           serverTime: new Date().toISOString(),
         },
         requestId
       );
+    }
+
+    // Auth & RFC 6238 TOTP MFA routes
+    if (method === 'POST' && path === '/api/auth/login') {
+      const data = parseOrThrow(loginSchema, req.body);
+      const session = await loginUser(data.username, data.password, data.totpCode);
+      return json(200, session, requestId);
+    }
+
+    if (method === 'POST' && path === '/api/auth/register') {
+      const data = parseOrThrow(registerSchema, req.body);
+      const result = await registerUser({ ...data, role: data.role ?? 'VOLUNTEER' });
+      return json(201, result, requestId);
+    }
+
+    if (method === 'GET' && path === '/api/auth/me') {
+      const actor = await requireAuth(req.headers);
+      return json(200, { user: actor }, requestId);
+    }
+
+    if (method === 'GET' && path === '/api/auth/totp/setup') {
+      const actor = await requireAuth(req.headers);
+      const setup = await getTotpSetupForUser(actor.id);
+      return json(200, setup, requestId);
+    }
+
+    if (method === 'POST' && path === '/api/auth/totp/verify') {
+      const actor = await requireAuth(req.headers);
+      const data = parseOrThrow(totpVerifySchema, req.body);
+      const session = await verifyTotpEnrollment(actor.id, data.code);
+      return json(200, session, requestId);
+    }
+
+    // FairShare + Floyd-Warshall Dispatch Planner
+    if (method === 'GET' && path === '/api/dispatch/plan') {
+      const plan = await computeDispatchPlan();
+      return json(200, plan, requestId);
     }
 
     // Public Impact Stats & Live DB Integrity Check
@@ -306,170 +391,243 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
         buildVolunteerTrips(claims, activeLocations),
       ]);
 
+      const safeUsers = optionalActor
+        ? users
+        : users.map((u) => ({ ...u, phone: '' }));
+      const safeClaims = filterClaimsForActor(claims, optionalActor);
+      const safeLocations = filterLocationsForActor(activeLocations, claims, optionalActor);
+
       const snapshot: DashboardSnapshot = {
-        users,
+        users: safeUsers,
         collectionPoints,
         shelters,
         bundles,
-        claims,
+        claims: safeClaims,
         trips,
         routingInfo,
         locationConfig: getLocationMapConfig(),
         impact,
-        activeLocations,
+        activeLocations: safeLocations,
         recentEvents,
         systemInfo: {
           dbMode,
           gpsStoreMode: getGpsStoreMode(),
           locationMode: getLocationMode(),
-          awsStack: 'Amplify + Lambda + RDS PostgreSQL + DynamoDB + Amazon Location',
+          authStrict: process.env.AUTH_STRICT === 'true',
+          proofMode: getProofMode(),
+          alertsMode: getAlertsMode(),
+          awsStack: 'Amplify + Lambda + RDS PostgreSQL + DynamoDB + S3 + SNS + Amazon Location',
           serverTime: new Date().toISOString(),
         },
       };
       return json(200, snapshot, requestId);
     }
 
-    // Bundles
+    // Bundles (HUB or COORDINATOR only)
     if (method === 'POST' && path === '/api/bundles') {
       const data = parseOrThrow(createBundleSchema, req.body);
-      const actor = await getUserById(actorId);
-      const bundle = await createBundle({ ...data, actor });
-      return json(201, bundle);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['HUB', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 201, () =>
+        createBundle({ ...data, actor })
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
     const recountMatch = path.match(/^\/api\/bundles\/([^/]+)\/recount$/);
     if (method === 'PATCH' && recountMatch) {
       const data = parseOrThrow(recountBundleSchema, req.body);
-      const actor = await getUserById(actorId);
-      const bundle = await recountBundle({
-        bundleId: decodeURIComponent(recountMatch[1]),
-        ...data,
-        actor,
-      });
-      return json(200, bundle);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['HUB', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        recountBundle({
+          bundleId: decodeURIComponent(recountMatch[1]),
+          ...data,
+          actor,
+        })
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
-    // QR Scan lookup
+    // QR Scan lookup (strips PINs based on actor role)
     if (method === 'POST' && path === '/api/qr/scan') {
       const data = parseOrThrow(qrScanSchema, req.body);
       const result = await lookupQrCode(data.code);
-      return json(200, result);
+      if (result.activeClaim) {
+        result.activeClaim = filterClaimsForActor([result.activeClaim], optionalActor)[0];
+      }
+      if (result.matchingClaims) {
+        result.matchingClaims = filterClaimsForActor(result.matchingClaims, optionalActor);
+      }
+      return json(200, result, requestId);
     }
 
-    // Shelter Requests
+    // Shelter Requests (SHELTER or COORDINATOR only)
     if (method === 'POST' && path === '/api/shelter-requests') {
       const data = parseOrThrow(createRequestSchema, req.body);
-      const actor = await getUserById(actorId);
-      const request = await createShelterRequest({ ...data, actor });
-      return json(201, request);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['SHELTER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 201, () =>
+        createShelterRequest({ ...data, actor })
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
     const reqUpdateMatch = path.match(/^\/api\/shelter-requests\/([^/]+)$/);
     if (method === 'PATCH' && reqUpdateMatch) {
       const data = parseOrThrow(updateRequestSchema, req.body);
-      const actor = await getUserById(actorId);
-      const result = await updateShelterRequest({
-        requestId: decodeURIComponent(reqUpdateMatch[1]),
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['SHELTER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        updateShelterRequest({
+          requestId: decodeURIComponent(reqUpdateMatch[1]),
+          ...data,
+          actor,
+        })
+      );
+      return json(res.statusCode, res.data, requestId);
+    }
+
+    // Photo Proof upload URL & recording (S3 presigned or local-inline)
+    if (method === 'POST' && path === '/api/proof/upload-url') {
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'HUB', 'SHELTER', 'COORDINATOR']);
+      const data = parseOrThrow(proofUploadUrlSchema, req.body);
+      const res = await createProofUploadUrl(data);
+      return json(200, res, requestId);
+    }
+
+    const proofMatch = path.match(/^\/api\/claims\/([^/]+)\/proof$/);
+    if (method === 'POST' && proofMatch) {
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'HUB', 'SHELTER', 'COORDINATOR']);
+      const data = parseOrThrow(recordProofSchema, req.body);
+      const res = await recordClaimProof({
+        claimId: decodeURIComponent(proofMatch[1]),
         ...data,
         actor,
       });
-      return json(200, result);
+      return json(201, res, requestId);
     }
 
-    // Claims (multi-bundle batch & stop delivery routes declared before :id matches)
+    // Claims (VOLUNTEER or COORDINATOR only for pickup/claim/deliver/reroute)
     if (method === 'POST' && path === '/api/claims/batch') {
       const data = parseOrThrow(batchClaimSchema, req.body);
-      const actor = await getUserById(actorId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
       const result = await createBatchClaims({ ...data, actor });
-      return json(result.conflictCount > 0 && result.claimedCount === 0 ? 409 : 200, result);
+      return json(result.conflictCount > 0 && result.claimedCount === 0 ? 409 : 200, result, requestId);
     }
 
     if (method === 'POST' && path === '/api/claims/deliver-stop') {
       const data = parseOrThrow(deliverStopSchema, req.body);
-      const actor = await getUserById(actorId);
-      const result = await deliverAllAtStop({ ...data, actor });
-      return json(200, result);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        deliverAllAtStop({ ...data, actor })
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
     if (method === 'POST' && path === '/api/claims') {
       const data = parseOrThrow(createClaimSchema, req.body);
-      const actor = await getUserById(actorId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
       const result = await createClaim({
         ...data,
         idempotencyKey,
         actor,
       });
-      return json(result.deduplicated ? 200 : 201, result);
+      result.claim = filterClaimsForActor([result.claim], actor)[0];
+      return json(result.deduplicated ? 200 : 201, result, requestId);
     }
 
     const pickupMatch = path.match(/^\/api\/claims\/([^/]+)\/pickup$/);
     if (method === 'POST' && pickupMatch) {
       const data = parseOrThrow(pickupSchema, req.body);
-      const actor = await getUserById(actorId);
-      const claim = await pickupClaim({
-        claimId: decodeURIComponent(pickupMatch[1]),
-        ...data,
-        actor,
-      });
-      return json(200, claim);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        pickupClaim({
+          claimId: decodeURIComponent(pickupMatch[1]),
+          ...data,
+          actor,
+        })
+      );
+      return json(res.statusCode, filterClaimsForActor([res.data], actor)[0], requestId);
     }
 
     const deliverMatch = path.match(/^\/api\/claims\/([^/]+)\/deliver$/);
     if (method === 'POST' && deliverMatch) {
       const data = parseOrThrow(deliverSchema, req.body);
-      const actor = await getUserById(actorId);
-      const claim = await deliverClaim({
-        claimId: decodeURIComponent(deliverMatch[1]),
-        ...data,
-        actor,
-      });
-      return json(200, claim);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        deliverClaim({
+          claimId: decodeURIComponent(deliverMatch[1]),
+          ...data,
+          actor,
+        })
+      );
+      return json(res.statusCode, filterClaimsForActor([res.data], actor)[0], requestId);
     }
 
     const cancelMatch = path.match(/^\/api\/claims\/([^/]+)\/cancel$/);
     if (method === 'POST' && cancelMatch) {
-      const actor = await getUserById(actorId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
       const claim = await cancelClaim(decodeURIComponent(cancelMatch[1]), actor);
-      return json(200, claim);
+      return json(200, claim, requestId);
     }
 
     const overdueMatch = path.match(/^\/api\/claims\/([^/]+)\/report-overdue$/);
     if (method === 'POST' && overdueMatch) {
       const data = parseOrThrow(overdueSchema, req.body);
-      const actor = await getUserById(actorId);
-      const claim = await reportOverdueClaim(decodeURIComponent(overdueMatch[1]), actor, data.note);
-      return json(200, claim, requestId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['HUB', 'SHELTER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        reportOverdueClaim(decodeURIComponent(overdueMatch[1]), actor, data.note)
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
     const rerouteOptsMatch = path.match(/^\/api\/claims\/([^/]+)\/reroute-options$/);
     if (method === 'GET' && rerouteOptsMatch) {
       const opts = await getRerouteOptions(decodeURIComponent(rerouteOptsMatch[1]));
-      return json(200, opts);
+      opts.claim = filterClaimsForActor([opts.claim], optionalActor)[0];
+      return json(200, opts, requestId);
     }
 
     const rerouteMatch = path.match(/^\/api\/claims\/([^/]+)\/reroute$/);
     if (method === 'POST' && rerouteMatch) {
       const data = parseOrThrow(rerouteSchema, req.body);
-      const actor = await getUserById(actorId);
-      const claim = await rerouteClaim({
-        claimId: decodeURIComponent(rerouteMatch[1]),
-        ...data,
-        actor,
-      });
-      return json(200, claim);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, data, 200, () =>
+        rerouteClaim({
+          claimId: decodeURIComponent(rerouteMatch[1]),
+          ...data,
+          actor,
+        })
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
     const autoRerouteMatch = path.match(/^\/api\/claims\/([^/]+)\/auto-reroute$/);
     if (method === 'POST' && autoRerouteMatch) {
-      const actor = await getUserById(actorId);
-      const result = await autoRerouteClaim(decodeURIComponent(autoRerouteMatch[1]), actor);
-      return json(200, result);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
+      const res = await withIdempotency(idempotencyKey, actor.id, method, path, {}, 200, () =>
+        autoRerouteClaim(decodeURIComponent(autoRerouteMatch[1]), actor)
+      );
+      return json(res.statusCode, res.data, requestId);
     }
 
-    // GPS Telemetry (DynamoDB)
+    // GPS Telemetry (DynamoDB — VOLUNTEER/COORDINATOR write; privacy-filtered read)
     if (method === 'POST' && path === '/api/gps/vehicle-ping') {
       const data = parseOrThrow(vehicleGpsPingSchema, req.body);
-      const actor = await getUserById(actorId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
       const result = await recordVehicleGpsPing({
         lat: data.lat,
         lng: data.lng,
@@ -478,12 +636,13 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
         source: data.source ?? 'PHONE_GPS',
         actor,
       });
-      return json(201, result);
+      return json(201, result, requestId);
     }
 
     if (method === 'POST' && path === '/api/gps/ping') {
       const data = parseOrThrow(gpsPingSchema, req.body);
-      const actor = await getUserById(actorId);
+      const actor = await requireAuth(req.headers);
+      requireRole(actor, ['VOLUNTEER', 'COORDINATOR']);
       const ping = await recordGpsPing({
         claimId: data.claimId,
         lat: data.lat,
@@ -493,12 +652,12 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
         source: data.source ?? 'PHONE_GPS',
         actor,
       });
-      return json(201, ping);
+      return json(201, ping, requestId);
     }
 
     if (method === 'GET' && path === '/api/gps/active') {
-      const active = await getAllActiveLocations();
-      return json(200, { locations: active });
+      const [active, allClaims] = await Promise.all([getAllActiveLocations(), listClaims()]);
+      return json(200, { locations: filterLocationsForActor(active, allClaims, optionalActor) }, requestId);
     }
 
     const trailMatch = path.match(/^\/api\/gps\/runs\/([^/]+)\/trail$/);

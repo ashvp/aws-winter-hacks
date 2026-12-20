@@ -21,7 +21,11 @@ $$;
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('VOLUNTEER', 'HUB', 'SHELTER')),
+  username TEXT UNIQUE,
+  password_hash TEXT,
+  totp_secret TEXT,
+  totp_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  role TEXT NOT NULL CHECK (role IN ('VOLUNTEER', 'HUB', 'SHELTER', 'COORDINATOR')),
   phone TEXT NOT NULL,
   zone TEXT NOT NULL,
   collection_point_id TEXT,
@@ -103,9 +107,34 @@ CREATE TABLE IF NOT EXISTS claims (
   reroute_reason TEXT,
   last_lat DOUBLE PRECISION,
   last_lng DOUBLE PRECISION,
+  pickup_pin TEXT,
+  delivery_pin TEXT,
+  pin_attempts INTEGER NOT NULL DEFAULT 0,
+  proof_url TEXT,
   idempotency_key TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_receipts (
+  idempotency_key TEXT PRIMARY KEY,
+  actor_id TEXT,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  response_body JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS delivery_proofs (
+  id TEXT PRIMARY KEY,
+  claim_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'DELIVERY')),
+  storage_key TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS custody_events (

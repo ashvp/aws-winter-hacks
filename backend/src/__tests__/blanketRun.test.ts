@@ -26,6 +26,7 @@ import { getUserById, listBundles, lookupQrCode } from '../services/inventorySer
 import { buildRoutingNetwork } from '../services/routingService.js';
 import { updateShelterRequest } from '../services/shelterService.js';
 import { getOvernightLow } from '../services/weatherService.js';
+import { SEEDED_ACCOUNTS, generateTotpCode } from '../services/authService.js';
 
 beforeEach(async () => {
   await resetAndSeed();
@@ -480,7 +481,7 @@ describe('Blanket Run hybrid backend', () => {
       method: 'POST',
       path: '/api/claims/clm-demo-1/report-overdue',
       query: {},
-      headers: { 'x-user-id': 'shl-yamuna-mgr' },
+      headers: { 'x-user-id': 'shl-kabir' },
       body: { note: 'No arrival after 90 min' },
     });
     expect(res.statusCode).toBe(200);
@@ -496,7 +497,9 @@ describe('Blanket Run hybrid backend', () => {
       body: undefined,
     });
     expect(integrityRes.statusCode).toBe(200);
-    expect(JSON.parse(integrityRes.body).ok).toBe(true);
+    const integrity = JSON.parse(integrityRes.body);
+    expect(integrity.ok).toBe(true);
+    expect(integrity.checks.some((c: { name: string; ok: boolean }) => c.name === 'five_bucket_conservation' && c.ok)).toBe(true);
 
     const eventsRes = await handleRequest({
       method: 'GET',
@@ -507,5 +510,269 @@ describe('Blanket Run hybrid backend', () => {
     });
     const events = JSON.parse(eventsRes.body).events as Array<{ eventType: string; message: string }>;
     expect(events.some((e) => e.eventType === 'OVERDUE_REPORTED')).toBe(true);
+  });
+
+  it('enforces password + RFC 6238 TOTP login, registration MFA enrollment, strict 401, RBAC 403, and privacy filtering', async () => {
+    const coordSpec = SEEDED_ACCOUNTS.find((a) => a.username === 'coordinator')!;
+    const volSpec = SEEDED_ACCOUNTS.find((a) => a.username === 'aarav')!;
+    const shlSpec = SEEDED_ACCOUNTS.find((a) => a.username === 'shelter')!;
+
+    // Wrong / missing TOTP fails
+    const noTotp = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      query: {},
+      headers: {},
+      body: { username: coordSpec.username, password: coordSpec.password },
+    });
+    expect(noTotp.statusCode).toBe(401);
+
+    const badTotp = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      query: {},
+      headers: {},
+      body: { username: coordSpec.username, password: coordSpec.password, totpCode: '000000' },
+    });
+    expect(badTotp.statusCode).toBe(401);
+
+    // Valid TOTP succeeds and issues Bearer JWT
+    const coordLogin = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      query: {},
+      headers: {},
+      body: {
+        username: coordSpec.username,
+        password: coordSpec.password,
+        totpCode: generateTotpCode(coordSpec.totpSecret),
+      },
+    });
+    expect(coordLogin.statusCode).toBe(200);
+    const coordToken = JSON.parse(coordLogin.body).token as string;
+
+    const volLogin = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      query: {},
+      headers: {},
+      body: {
+        username: volSpec.username,
+        password: volSpec.password,
+        totpCode: generateTotpCode(volSpec.totpSecret),
+      },
+    });
+    expect(volLogin.statusCode).toBe(200);
+    const volToken = JSON.parse(volLogin.body).token as string;
+
+    const shlLogin = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/login',
+      query: {},
+      headers: {},
+      body: {
+        username: shlSpec.username,
+        password: shlSpec.password,
+        totpCode: generateTotpCode(shlSpec.totpSecret),
+      },
+    });
+    expect(shlLogin.statusCode).toBe(200);
+    const shlToken = JSON.parse(shlLogin.body).token as string;
+
+    // RBAC: volunteer CANNOT pack hub bundle (403); shelter CANNOT claim (403)
+    const volPack = await handleRequest({
+      method: 'POST',
+      path: '/api/bundles',
+      query: {},
+      headers: { Authorization: `Bearer ${volToken}` },
+      body: { collectionPointId: 'cp-cp', blankets: 2, adultJackets: 0, kidsJackets: 0 },
+    });
+    expect(volPack.statusCode).toBe(403);
+
+    const shlClaim = await handleRequest({
+      method: 'POST',
+      path: '/api/claims',
+      query: {},
+      headers: { Authorization: `Bearer ${shlToken}` },
+      body: { bundleId: 'bndl-101', targetRequestId: 'req-yamuna' },
+    });
+    expect(shlClaim.statusCode).toBe(403);
+
+    // Privacy filtering: volunteer never sees deliveryPin; shelter sees deliveryPin; anonymous sees 0 GPS pings
+    const anonBoot = JSON.parse(
+      (await handleRequest({ method: 'GET', path: '/api/bootstrap', query: {}, headers: {}, body: undefined })).body
+    );
+    expect(anonBoot.activeLocations).toHaveLength(0);
+    expect(anonBoot.claims.find((c: { id: string }) => c.id === 'clm-demo-1').deliveryPin).toBeNull();
+
+    const volBoot = JSON.parse(
+      (
+        await handleRequest({
+          method: 'GET',
+          path: '/api/bootstrap',
+          query: {},
+          headers: { Authorization: `Bearer ${volToken}` },
+          body: undefined,
+        })
+      ).body
+    );
+    expect(volBoot.claims.find((c: { id: string }) => c.id === 'clm-demo-1').deliveryPin).toBeNull();
+
+    const shlBoot = JSON.parse(
+      (
+        await handleRequest({
+          method: 'GET',
+          path: '/api/bootstrap',
+          query: {},
+          headers: { Authorization: `Bearer ${shlToken}` },
+          body: undefined,
+        })
+      ).body
+    );
+    expect(shlBoot.claims.find((c: { id: string }) => c.id === 'clm-demo-1').deliveryPin).toBe('7394');
+
+    // Strict mode blocks x-user-id spoofing with 401
+    process.env.AUTH_STRICT = 'true';
+    try {
+      const spoofed = await handleRequest({
+        method: 'POST',
+        path: '/api/bundles',
+        query: {},
+        headers: { 'x-user-id': 'hub-meera' },
+        body: { collectionPointId: 'cp-cp', blankets: 2, adultJackets: 0, kidsJackets: 0 },
+      });
+      expect(spoofed.statusCode).toBe(401);
+    } finally {
+      delete process.env.AUTH_STRICT;
+    }
+
+    // Registration + TOTP enrollment flow
+    const reg = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/register',
+      query: {},
+      headers: {},
+      body: { name: 'Riya Das', username: 'riya_test', password: 'StrongPassword#9', role: 'VOLUNTEER' },
+    });
+    expect(reg.statusCode).toBe(201);
+    const regData = JSON.parse(reg.body);
+    const regVerify = await handleRequest({
+      method: 'POST',
+      path: '/api/auth/totp/verify',
+      query: {},
+      headers: { Authorization: `Bearer ${regData.session.token}` },
+      body: { code: generateTotpCode(regData.totp.secret) },
+    });
+    expect(regVerify.statusCode).toBe(200);
+    expect(JSON.parse(regVerify.body).mfaVerified).toBe(true);
+
+    // Coordinator can pack bundle with Bearer JWT
+    const coordPack = await handleRequest({
+      method: 'POST',
+      path: '/api/bundles',
+      query: {},
+      headers: { Authorization: `Bearer ${coordToken}`, 'x-idempotency-key': 'pack-idem-1' },
+      body: { collectionPointId: 'cp-cp', blankets: 3, adultJackets: 1, kidsJackets: 0 },
+    });
+    expect(coordPack.statusCode).toBe(201);
+
+    // SHA-256 idempotency replay returns same response; mutated payload returns 409
+    const coordPackReplay = await handleRequest({
+      method: 'POST',
+      path: '/api/bundles',
+      query: {},
+      headers: { Authorization: `Bearer ${coordToken}`, 'x-idempotency-key': 'pack-idem-1' },
+      body: { collectionPointId: 'cp-cp', blankets: 3, adultJackets: 1, kidsJackets: 0 },
+    });
+    expect(coordPackReplay.statusCode).toBe(201);
+    expect(JSON.parse(coordPackReplay.body).id).toBe(JSON.parse(coordPack.body).id);
+
+    const coordPackConflict = await handleRequest({
+      method: 'POST',
+      path: '/api/bundles',
+      query: {},
+      headers: { Authorization: `Bearer ${coordToken}`, 'x-idempotency-key': 'pack-idem-1' },
+      body: { collectionPointId: 'cp-cp', blankets: 99, adultJackets: 1, kidsJackets: 0 },
+    });
+    expect(coordPackConflict.statusCode).toBe(409);
+  });
+
+  it('supports 4-digit PIN handoff with 5-strike lockout, hoarding cap, dispatch planner, and photo proof', async () => {
+    const aarav = await getUserById('vol-aarav');
+    const priya = await getUserById('vol-priya');
+
+    // Hoarding cap: Aarav already has 1 active (clm-demo-1); can claim 3 more, 5th fails 409
+    await createClaim({ bundleId: 'bndl-101', targetRequestId: 'req-skk', actor: aarav });
+    await createClaim({ bundleId: 'bndl-102', targetRequestId: 'req-skk', actor: aarav });
+    await createClaim({ bundleId: 'bndl-103', targetRequestId: 'req-aiims', actor: aarav });
+    await expect(
+      createClaim({ bundleId: 'bndl-104', targetRequestId: 'req-kgate', actor: aarav })
+    ).rejects.toThrow(/limit reached/i);
+
+    // Dispatch planner recommends remaining available bundles with FairShare reasons
+    const planRes = await handleRequest({
+      method: 'GET',
+      path: '/api/dispatch/plan',
+      query: {},
+      headers: {},
+      body: undefined,
+    });
+    expect(planRes.statusCode).toBe(200);
+    const plan = JSON.parse(planRes.body);
+    expect(plan.recommendations.length).toBeGreaterThanOrEqual(1);
+    expect(plan.recommendations[0].reason).toContain('covered');
+
+    // Photo proof upload URL & recording (local-inline mode in tests)
+    const uploadRes = await handleRequest({
+      method: 'POST',
+      path: '/api/proof/upload-url',
+      query: {},
+      headers: { 'x-user-id': 'vol-aarav' },
+      body: { claimId: 'clm-demo-1', kind: 'DELIVERY', contentType: 'image/jpeg' },
+    });
+    expect(uploadRes.statusCode).toBe(200);
+    const { storageKey } = JSON.parse(uploadRes.body);
+    const saveProof = await handleRequest({
+      method: 'POST',
+      path: '/api/claims/clm-demo-1/proof',
+      query: {},
+      headers: { 'x-user-id': 'vol-aarav' },
+      body: { kind: 'DELIVERY', storageKey, contentType: 'image/jpeg' },
+    });
+    expect(saveProof.statusCode).toBe(201);
+
+    // 5-strike lockout on wrong 4-digit Delivery PIN on clm-demo-1 (PIN is 7394)
+    for (let i = 1; i <= 4; i++) {
+      const bad = await handleRequest({
+        method: 'POST',
+        path: '/api/claims/clm-demo-1/deliver',
+        query: {},
+        headers: { 'x-user-id': 'vol-aarav' },
+        body: { qrCode: '1111' },
+      });
+      expect(bad.statusCode).toBe(400);
+    }
+    const fifth = await handleRequest({
+      method: 'POST',
+      path: '/api/claims/clm-demo-1/deliver',
+      query: {},
+      headers: { 'x-user-id': 'vol-aarav' },
+      body: { qrCode: '1111' },
+    });
+    expect(fifth.statusCode).toBe(429);
+
+    // Valid 4-digit Delivery PIN completes delivery on a fresh claim for Priya
+    const { claim: priyaClaim } = await createClaim({
+      bundleId: 'bndl-105',
+      targetRequestId: 'req-kgate',
+      actor: priya,
+    });
+    await pickupClaim({ claimId: priyaClaim.id, qrCode: priyaClaim.pickupPin!, actor: priya });
+    const delivered = await deliverClaim({
+      claimId: priyaClaim.id,
+      qrCode: priyaClaim.deliveryPin!,
+      actor: priya,
+    });
+    expect(delivered.status).toBe('DELIVERED');
   });
 });

@@ -1,4 +1,4 @@
-export type UserRole = 'VOLUNTEER' | 'HUB' | 'SHELTER';
+export type UserRole = 'VOLUNTEER' | 'HUB' | 'SHELTER' | 'COORDINATOR';
 
 export type Urgency = 'CRITICAL' | 'HIGH' | 'NORMAL';
 
@@ -41,11 +41,55 @@ export interface ItemCounts {
 export interface UserProfile {
   id: string;
   name: string;
+  username?: string;
   role: UserRole;
   phone: string;
   zone: string;
   collectionPointId?: string | null;
   shelterId?: string | null;
+  totpEnabled?: boolean;
+}
+
+export interface AuthSession {
+  token: string;
+  user: UserProfile;
+  mfaVerified: boolean;
+  expiresAt: string;
+}
+
+export interface TotpSetupPayload {
+  secret: string;
+  otpAuthUri: string;
+  username: string;
+}
+
+export interface ProofUploadResponse {
+  uploadUrl: string | null;
+  storageKey: string;
+  mode: 's3' | 'local-inline';
+}
+
+export interface DispatchRecommendation {
+  bundleId: string;
+  bundleShortCode: string;
+  collectionPointName: string;
+  requestId: string;
+  shelterId: string;
+  shelterName: string;
+  urgency: Urgency;
+  distanceKm: number;
+  etaMinutes: number;
+  matchedItems: ItemCounts;
+  fairSharePct: number;
+  coldBoost: boolean;
+  priorityScore: number;
+  reason: string;
+}
+
+export interface DispatchPlanResponse {
+  algorithm: 'FAIRSHARE_FLOYD_WARSHALL';
+  generatedAt: string;
+  recommendations: DispatchRecommendation[];
 }
 
 export interface CollectionPointSummary {
@@ -184,6 +228,10 @@ export interface Claim {
   rerouteReason: string | null;
   lastLat: number | null;
   lastLng: number | null;
+  pickupPin?: string | null;
+  deliveryPin?: string | null;
+  pinAttempts?: number;
+  proofUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -363,6 +411,9 @@ export interface SystemInfo {
   dbMode: 'rds-postgres' | 'embedded-pglite';
   gpsStoreMode: 'dynamodb' | 'local-dynamodb-mock';
   locationMode: 'amazon-location' | 'local-fallback';
+  authStrict?: boolean;
+  proofMode?: 's3' | 'local-inline';
+  alertsMode?: 'sns' | 'local-log';
   awsStack: string;
   serverTime: string;
 }

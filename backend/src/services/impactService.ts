@@ -4,7 +4,7 @@ import { query } from '../db/pgClient.js';
 export async function runIntegrityCheck(): Promise<IntegrityReport> {
   const checkedAt = new Date().toISOString();
 
-  const [negBundlesRes, negReqsRes, multiClaimRes, statusMismatchRes, auditRes] =
+  const [negBundlesRes, negReqsRes, multiClaimRes, statusMismatchRes, bucketRes, auditRes] =
     await Promise.all([
       query<{ cnt: string }>(`
         SELECT COUNT(*)::text AS cnt FROM bundles
@@ -31,6 +31,21 @@ export async function runIntegrityCheck(): Promise<IntegrityReport> {
             WHERE c.bundle_id = b.id AND c.status IN ('RESERVED', 'IN_TRANSIT', 'REROUTE_NEEDED')
           )
       `),
+      query<{
+        avail: string;
+        reserved: string;
+        in_transit: string;
+        delivered: string;
+        total: string;
+      }>(`
+        SELECT
+          COALESCE(SUM(blankets + adult_jackets + kids_jackets) FILTER (WHERE status = 'AVAILABLE'), 0)::text AS avail,
+          COALESCE(SUM(blankets + adult_jackets + kids_jackets) FILTER (WHERE status = 'RESERVED'), 0)::text AS reserved,
+          COALESCE(SUM(blankets + adult_jackets + kids_jackets) FILTER (WHERE status = 'IN_TRANSIT'), 0)::text AS in_transit,
+          COALESCE(SUM(blankets + adult_jackets + kids_jackets) FILTER (WHERE status = 'DELIVERED'), 0)::text AS delivered,
+          COALESCE(SUM(blankets + adult_jackets + kids_jackets), 0)::text AS total
+        FROM bundles
+      `),
       query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM custody_events`),
     ]);
 
@@ -38,6 +53,12 @@ export async function runIntegrityCheck(): Promise<IntegrityReport> {
   const negReqs = Number(negReqsRes.rows[0]?.cnt ?? 0);
   const multiClaim = Number(multiClaimRes.rows[0]?.cnt ?? 0);
   const statusMismatch = Number(statusMismatchRes.rows[0]?.cnt ?? 0);
+  const bAvail = Number(bucketRes.rows[0]?.avail ?? 0);
+  const bRes = Number(bucketRes.rows[0]?.reserved ?? 0);
+  const bTransit = Number(bucketRes.rows[0]?.in_transit ?? 0);
+  const bDel = Number(bucketRes.rows[0]?.delivered ?? 0);
+  const bTotal = Number(bucketRes.rows[0]?.total ?? 0);
+  const conserved = bAvail + bRes + bTransit + bDel === bTotal;
   const auditCount = Number(auditRes.rows[0]?.cnt ?? 0);
 
   const checks = [
@@ -64,6 +85,11 @@ export async function runIntegrityCheck(): Promise<IntegrityReport> {
         statusMismatch === 0
           ? 'Every RESERVED/IN_TRANSIT bundle matches an active claim.'
           : `${statusMismatch} bundle(s) are locked without an active claim.`,
+    },
+    {
+      name: 'five_bucket_conservation',
+      ok: conserved,
+      detail: `avail=${bAvail}, reserved=${bRes}, inTransit=${bTransit}, delivered=${bDel}, total=${bTotal}.`,
     },
     {
       name: 'audit_trail_present',

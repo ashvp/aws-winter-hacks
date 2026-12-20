@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type {
   BatchClaimItemResult,
@@ -20,6 +21,14 @@ import { query, withTransaction } from '../db/pgClient.js';
 import { AppError, ConflictError } from '../errors.js';
 import { mapBundleRow, mapClaimRow } from './mappers.js';
 import { buildRoutingNetwork } from './routingService.js';
+import { publishAlert } from './snsService.js';
+
+const MAX_ACTIVE_CLAIMS_PER_VOLUNTEER = 4;
+const MAX_PIN_ATTEMPTS = 5;
+
+function generate4DigitPin(): string {
+  return String(crypto.randomInt(1000, 10000));
+}
 
 const CLAIM_SELECT = `
   SELECT c.*,
@@ -202,6 +211,24 @@ export async function createClaim(
       const claimId = `clm-${uuidv4().slice(0, 8)}`;
       const leaseExpiresAt = new Date(Date.now() + leaseMins * 60_000).toISOString();
 
+      // Anti-hoarding cap per volunteer (borrowed from competitor best practice)
+      if (input.actor.role !== 'COORDINATOR') {
+        const activeCountRes = await tx.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM claims WHERE volunteer_id = $1 AND status IN ('RESERVED', 'IN_TRANSIT', 'REROUTE_NEEDED')`,
+          [input.actor.id]
+        );
+        if (Number(activeCountRes.rows[0]?.cnt ?? 0) >= MAX_ACTIVE_CLAIMS_PER_VOLUNTEER) {
+          throw new AppError(
+            409,
+            `Active claim limit reached (${MAX_ACTIVE_CLAIMS_PER_VOLUNTEER} bundles max). Complete or release a run first.`,
+            { code: 'CLAIM_LIMIT_REACHED' }
+          );
+        }
+      }
+
+      const pickupPin = generate4DigitPin();
+      const deliveryPin = generate4DigitPin();
+
       await tx.query(
         `
         UPDATE bundles
@@ -216,9 +243,9 @@ export async function createClaim(
       await tx.query(
         `
         INSERT INTO claims
-          (id, bundle_id, volunteer_id, target_request_id, status, carry_blankets, carry_adult_jackets, carry_kids_jackets, lease_expires_at, idempotency_key)
+          (id, bundle_id, volunteer_id, target_request_id, status, carry_blankets, carry_adult_jackets, carry_kids_jackets, lease_expires_at, pickup_pin, delivery_pin, pin_attempts, idempotency_key)
         VALUES
-          ($1, $2, $3, $4, 'RESERVED', $5, $6, $7, $8, $9)
+          ($1, $2, $3, $4, 'RESERVED', $5, $6, $7, $8, $9, $10, 0, $11)
         `,
         [
           claimId,
@@ -229,6 +256,8 @@ export async function createClaim(
           bundle.items.adultJackets,
           bundle.items.kidsJackets,
           leaseExpiresAt,
+          pickupPin,
+          deliveryPin,
           input.idempotencyKey ?? null,
         ]
       );
@@ -348,16 +377,34 @@ export async function pickupClaim(input: PickupClaimInput): Promise<Claim> {
       throw new AppError(409, 'Pickup lease expired. Please re-claim this bundle.');
     }
 
-    const scan = input.qrCode.trim().toUpperCase();
+    const rawInput = input.qrCode.trim();
+    const scan = rawInput.toUpperCase();
+    const attempts = existing.pinAttempts ?? 0;
+    if (attempts >= MAX_PIN_ATTEMPTS) {
+      throw new AppError(429, 'Handoff PIN locked after 5 failed attempts. Ask hub or coordinator to verify.', {
+        code: 'PIN_LOCKED',
+      });
+    }
+
     const validCodes = [
       existing.bundleQrCode?.toUpperCase(),
       existing.bundleShortCode?.toUpperCase(),
       existing.bundleId.toUpperCase(),
     ].filter(Boolean);
-    if (!validCodes.includes(scan)) {
+    const pinMatch = Boolean(existing.pickupPin && rawInput === existing.pickupPin);
+    if (!validCodes.includes(scan) && !pinMatch) {
+      if (/^\d{4}$/.test(rawInput)) {
+        const nextAttempts = attempts + 1;
+        await tx.query('UPDATE claims SET pin_attempts = $1, updated_at = NOW() WHERE id = $2', [
+          nextAttempts,
+          existing.id,
+        ]);
+        // Persist failed attempt count before throwing by returning a sentinel from tx
+        return { __pinFailed: true as const, nextAttempts, isDelivery: false as const };
+      }
       throw new AppError(
         400,
-        `Wrong QR scanned (${input.qrCode}). Expected ${existing.bundleShortCode} (${existing.bundleQrCode}).`
+        `Wrong QR or PIN (${rawInput}). Scan ${existing.bundleShortCode} or enter the 4-digit Pickup PIN.`
       );
     }
 
@@ -454,17 +501,31 @@ export async function pickupClaim(input: PickupClaimInput): Promise<Claim> {
     return mapClaimRow(updatedRes.rows[0]);
   });
 
+  if ('__pinFailed' in claim && claim.nextAttempts !== undefined) {
+    if (claim.nextAttempts >= MAX_PIN_ATTEMPTS) {
+      throw new AppError(429, 'Handoff PIN locked after 5 failed attempts.', {
+        code: 'PIN_LOCKED',
+      });
+    }
+    throw new AppError(
+      400,
+      `Incorrect 4-digit Pickup PIN (${claim.nextAttempts}/${MAX_PIN_ATTEMPTS} attempts used).`,
+      { code: 'INVALID_PIN', attempts: claim.nextAttempts }
+    );
+  }
+
+  const pickedClaim = claim as Claim;
   // Record initial GPS ping in DynamoDB when trip starts
   await putPing({
-    claimId: claim.id,
-    volunteerId: claim.volunteerId,
-    lat: claim.lastLat ?? claim.collectionPointLat ?? 28.6315,
-    lng: claim.lastLng ?? claim.collectionPointLng ?? 77.2167,
+    claimId: pickedClaim.id,
+    volunteerId: pickedClaim.volunteerId,
+    lat: pickedClaim.lastLat ?? pickedClaim.collectionPointLat ?? 28.6315,
+    lng: pickedClaim.lastLng ?? pickedClaim.collectionPointLng ?? 77.2167,
     source: input.lat !== undefined ? 'PHONE_GPS' : 'DEMO_SIM',
     timestamp: new Date().toISOString(),
   });
 
-  return claim;
+  return pickedClaim;
 }
 
 export async function recordGpsPing(input: {
@@ -1032,7 +1093,15 @@ export async function deliverClaim(input: DeliverClaimInput): Promise<Claim> {
       throw new AppError(409, `Cannot deliver claim in status ${existing.status}.`);
     }
 
-    const scan = input.qrCode.trim().toUpperCase();
+    const rawInput = input.qrCode.trim();
+    const scan = rawInput.toUpperCase();
+    const attempts = existing.pinAttempts ?? 0;
+    if (attempts >= MAX_PIN_ATTEMPTS) {
+      throw new AppError(429, 'Handoff PIN locked after 5 failed attempts. Ask shelter or coordinator to verify.', {
+        code: 'PIN_LOCKED',
+      });
+    }
+
     const validCodes = [
       existing.bundleQrCode?.toUpperCase(),
       existing.bundleShortCode?.toUpperCase(),
@@ -1040,11 +1109,20 @@ export async function deliverClaim(input: DeliverClaimInput): Promise<Claim> {
       existing.targetShelterDoorQrCode?.toUpperCase(),
       existing.targetShelterId?.toUpperCase(),
     ].filter(Boolean);
+    const pinMatch = Boolean(existing.deliveryPin && rawInput === existing.deliveryPin);
 
-    if (!validCodes.includes(scan)) {
+    if (!validCodes.includes(scan) && !pinMatch) {
+      if (/^\d{4}$/.test(rawInput)) {
+        const nextAttempts = attempts + 1;
+        await tx.query('UPDATE claims SET pin_attempts = $1, updated_at = NOW() WHERE id = $2', [
+          nextAttempts,
+          existing.id,
+        ]);
+        return { __pinFailed: true as const, nextAttempts };
+      }
       throw new AppError(
         400,
-        `Invalid handoff QR (${input.qrCode}). Scan ${existing.bundleShortCode} or Shelter Door QR ${existing.targetShelterDoorQrCode}.`
+        `Invalid handoff QR or PIN (${rawInput}). Scan ${existing.bundleShortCode}, Door QR ${existing.targetShelterDoorQrCode}, or enter the 4-digit Delivery PIN.`
       );
     }
 
@@ -1192,10 +1270,24 @@ export async function deliverClaim(input: DeliverClaimInput): Promise<Claim> {
     return { claim: mapClaimRow(updatedRes.rows[0]), completed: !isSplit };
   });
 
-  if (result.completed) {
-    await clearActiveLocation(result.claim.id);
+  if ('__pinFailed' in result && result.nextAttempts !== undefined) {
+    if (result.nextAttempts >= MAX_PIN_ATTEMPTS) {
+      throw new AppError(429, 'Handoff PIN locked after 5 failed attempts.', {
+        code: 'PIN_LOCKED',
+      });
+    }
+    throw new AppError(
+      400,
+      `Incorrect 4-digit Delivery PIN (${result.nextAttempts}/${MAX_PIN_ATTEMPTS} attempts used).`,
+      { code: 'INVALID_PIN', attempts: result.nextAttempts }
+    );
   }
-  return result.claim;
+
+  const deliveredResult = result as { claim: Claim; completed: boolean };
+  if (deliveredResult.completed) {
+    await clearActiveLocation(deliveredResult.claim.id);
+  }
+  return deliveredResult.claim;
 }
 
 export async function cancelClaim(claimId: string, actor: UserProfile): Promise<Claim> {
@@ -1290,5 +1382,10 @@ export async function reportOverdueClaim(
   });
 
   await clearActiveLocation(updated.id);
+  publishAlert(
+    `Overdue Delivery: ${updated.bundleShortCode}`,
+    `${actor.name} reported ${updated.bundleShortCode} overdue for ${updated.targetShelterName}. Unmet need reopened.`,
+    { claimId: updated.id, note: note?.trim() || null }
+  ).catch(() => undefined);
   return updated;
 }
