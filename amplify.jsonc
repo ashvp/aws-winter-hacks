@@ -1,0 +1,9 @@
+{
+  "name": "aws-winter-hacks",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build -w @blanket-run/shared && npm run build -w frontend",
+    "output_directory": "frontend/dist"
+  },
+  "spa_fallback": "/index.html"
+}
