@@ -9,6 +9,7 @@ import {
   X,
   CheckCircle2,
   ShieldAlert,
+  Radio,
 } from 'lucide-react';
 import type { RaceSimulationResult, RoutingGraphInfo, SystemInfo } from '@blanket-run/shared';
 import { api } from '../api';
@@ -16,6 +17,8 @@ import { api } from '../api';
 interface DemoLabDrawerProps {
   systemInfo?: SystemInfo;
   routingInfo?: RoutingGraphInfo;
+  autopilotOn: boolean;
+  onToggleAutopilot: () => void;
   onClose: () => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
@@ -25,6 +28,8 @@ interface DemoLabDrawerProps {
 export function DemoLabDrawer({
   systemInfo,
   routingInfo,
+  autopilotOn,
+  onToggleAutopilot,
   onClose,
   onRefresh,
   onToast,
@@ -93,6 +98,36 @@ export function DemoLabDrawer({
               )}
             </div>
           )}
+
+          {/* 0. Live City Autopilot */}
+          <button
+            onClick={() => {
+              onToggleAutopilot();
+              if (!autopilotOn) {
+                onNavigateTab('map');
+                onClose();
+              }
+            }}
+            className={`w-full flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+              autopilotOn
+                ? 'border-emerald-500/60 bg-emerald-500/15'
+                : 'border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/15'
+            }`}
+          >
+            <Radio
+              className={`h-5 w-5 text-emerald-400 shrink-0 mt-0.5 ${
+                autopilotOn ? 'animate-pulse' : ''
+              }`}
+            />
+            <div>
+              <div className="text-sm font-semibold text-emerald-200">
+                {autopilotOn ? 'Stop Live City Autopilot' : 'Start Live City Autopilot'}
+              </div>
+              <div className="text-xs text-slate-400">
+                Autonomous volunteers glide along real Amazon Location roads, pack QR bundles, surge demand, and deliver (auto-stops in 3 min).
+              </div>
+            </div>
+          </button>
 
           {/* 1. 20-Way Race Condition Simulator */}
           <button

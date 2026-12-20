@@ -75,6 +75,11 @@ export function App() {
   const watchIdRef = useRef<number | null>(null);
   const lastPingRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
 
+  // Cost-safe Live City Autopilot (auto-stops after 40 ticks / ~3 min, pauses when tab hidden)
+  const [autopilotOn, setAutopilotOn] = useState(false);
+  const autopilotTickRef = useRef(0);
+  const autopilotBusyRef = useRef(false);
+
   const showToast = useCallback((msg: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
     setToast({ msg, tone });
     setTimeout(() => {
@@ -236,6 +241,49 @@ export function App() {
     navStopSigRef.current = sig;
   }, [data, userId, navRoute, startTripNavigation]);
 
+  useEffect(() => {
+    if (!autopilotOn) return;
+    const runTick = async () => {
+      if (document.visibilityState === 'hidden' || autopilotBusyRef.current) return;
+      autopilotTickRef.current += 1;
+      if (autopilotTickRef.current > 40) {
+        setAutopilotOn(false);
+        showToast('Autopilot paused after 3 min.', 'warn');
+        return;
+      }
+      autopilotBusyRef.current = true;
+      try {
+        const res = await api.demoAutopilotTick(autopilotTickRef.current);
+        await refresh();
+        if (res.actions.length > 0) {
+          showToast(res.actions[0], 'ok');
+        }
+      } catch {
+        // Ignore transient network errors during demo
+      } finally {
+        autopilotBusyRef.current = false;
+      }
+    };
+    runTick().catch(() => undefined);
+    const id = setInterval(() => {
+      runTick().catch(() => undefined);
+    }, 4500);
+    return () => clearInterval(id);
+  }, [autopilotOn, refresh, showToast]);
+
+  const toggleAutopilot = () => {
+    setAutopilotOn((prev) => {
+      const next = !prev;
+      if (next) {
+        autopilotTickRef.current = 0;
+        showToast('Live City Autopilot started (auto-stops in 3 min).', 'ok');
+      } else {
+        showToast('Autopilot stopped.', 'warn');
+      }
+      return next;
+    });
+  };
+
   const currentUser =
     data?.users.find((u) => u.id === userId) ??
     data?.users[0] ?? {
@@ -259,6 +307,15 @@ export function App() {
             <span className="font-semibold tracking-tight text-white text-sm truncate">
               {t('Blanket Run')}
             </span>
+            {autopilotOn && (
+              <button
+                onClick={toggleAutopilot}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                {t('Stop')}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -535,6 +592,8 @@ export function App() {
         <DemoLabDrawer
           systemInfo={data?.systemInfo}
           routingInfo={data?.routingInfo}
+          autopilotOn={autopilotOn}
+          onToggleAutopilot={toggleAutopilot}
           onClose={() => setShowDemoLab(false)}
           onRefresh={refresh}
           onToast={showToast}

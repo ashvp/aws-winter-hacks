@@ -1,4 +1,5 @@
 import type {
+  AutopilotTickResult,
   BatchClaimResponse,
   Bundle,
   Claim,
@@ -280,6 +281,12 @@ export const api = {
   demoExpireLeases: () =>
     request<{ expiredCount: number; claimIds: string[] }>('/api/demo/expire-leases', {
       method: 'POST',
+    }),
+
+  demoAutopilotTick: (stepIndex: number) =>
+    request<AutopilotTickResult>('/api/demo/autopilot-tick', {
+      method: 'POST',
+      body: { stepIndex },
     }),
 
   demoReset: () => request<{ ok: boolean; message: string }>('/api/demo/reset', { method: 'POST' }),

@@ -409,3 +409,10 @@ export interface RaceSimulationResult {
   }>;
   elapsedMs: number;
 }
+
+export interface AutopilotTickResult {
+  tick: number;
+  actions: string[];
+  activeVehicles: number;
+  timestamp: string;
+}

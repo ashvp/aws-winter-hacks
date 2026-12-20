@@ -1,16 +1,24 @@
-import type { RaceSimulationResult } from '@blanket-run/shared';
+import type { AutopilotTickResult, RaceSimulationResult } from '@blanket-run/shared';
 import { etaMinutes, haversineKm } from '@blanket-run/shared';
 import { getLatestByRun } from '../db/gpsStore.js';
 import { AppError, ConflictError } from '../errors.js';
+import { calculateNavigationRoute } from './awsLocationService.js';
 import {
+  autoRerouteClaim,
   buildVolunteerTrips,
   createClaim,
+  deliverClaim,
   getClaimById,
   listClaims,
+  pickupClaim,
   recordVehicleGpsPing,
 } from './claimService.js';
-import { getUserById, listBundles } from './inventoryService.js';
-import { listSheltersAndRequests, updateShelterRequest } from './shelterService.js';
+import { createBundle, getUserById, listBundles } from './inventoryService.js';
+import {
+  createShelterRequest,
+  listSheltersAndRequests,
+  updateShelterRequest,
+} from './shelterService.js';
 
 export async function simulateRaceCondition(params?: {
   bundleId?: string;
@@ -203,4 +211,259 @@ export async function triggerMidRouteCut(claimId?: string) {
     note: 'Mid-route update: another NGO van just dropped blankets at Gate 1 — we now need fewer items!',
     actor,
   });
+}
+
+// In-memory road polyline cache so Amazon Location Geo Routes is queried once per active leg.
+const roadPolylineCache = new Map<string, [number, number][]>();
+
+export async function runAutopilotTick(stepIndex = 1): Promise<AutopilotTickResult> {
+  const tick = Math.max(1, Math.floor(stepIndex));
+  const actions: string[] = [];
+
+  const [claims, bundles, shelters, aarav, priya, hubMeera, shlKabir] = await Promise.all([
+    listClaims(),
+    listBundles(),
+    listSheltersAndRequests(),
+    getUserById('vol-aarav'),
+    getUserById('vol-priya'),
+    getUserById('hub-meera'),
+    getUserById('shl-kabir'),
+  ]);
+
+  const actorsById = new Map([
+    [aarav.id, aarav],
+    [priya.id, priya],
+  ]);
+
+  const activeClaims = claims.filter((c) =>
+    ['RESERVED', 'IN_TRANSIT', 'REROUTE_NEEDED'].includes(c.status)
+  );
+  const inTransitClaims = activeClaims.filter(
+    (c) => c.status === 'IN_TRANSIT' || (c.status === 'REROUTE_NEEDED' && Boolean(c.pickedUpAt))
+  );
+
+  // 1. Move active volunteers along real road polylines (Amazon Location Geo Routes or Floyd-Warshall fallback)
+  const byVolunteer = new Map<string, typeof inTransitClaims>();
+  for (const c of inTransitClaims) {
+    const list = byVolunteer.get(c.volunteerId) ?? [];
+    list.push(c);
+    byVolunteer.set(c.volunteerId, list);
+  }
+
+  for (const [volunteerId, vClaims] of byVolunteer.entries()) {
+    const actor = actorsById.get(volunteerId) ?? (await getUserById(volunteerId));
+
+    // Resolve any REROUTE_NEEDED claim automatically on even ticks
+    const flagged = vClaims.find((c) => c.status === 'REROUTE_NEEDED');
+    if (flagged && tick % 2 === 0) {
+      try {
+        const res = await autoRerouteClaim(flagged.id, actor);
+        roadPolylineCache.delete(`${flagged.id}:${flagged.targetShelterId ?? ''}`);
+        actions.push(`${actor.name.split(' ')[0]} auto-rerouted ${flagged.bundleShortCode} → ${res.selectedOption.shelterName}`);
+      } catch {
+        // Leave flagged if no open matching shelter exists right now
+      }
+      continue;
+    }
+
+    const lead = vClaims[0];
+    if (
+      !lead.targetShelterId ||
+      lead.targetShelterLat == null ||
+      lead.targetShelterLng == null
+    ) {
+      continue;
+    }
+
+    const latest = await getLatestByRun(lead.id);
+    const curLat = latest?.lat ?? lead.lastLat ?? lead.collectionPointLat ?? 28.6315;
+    const curLng = latest?.lng ?? lead.lastLng ?? lead.collectionPointLng ?? 77.2167;
+    const destLat = lead.targetShelterLat;
+    const destLng = lead.targetShelterLng;
+
+    const cacheKey = `${lead.id}:${lead.targetShelterId}`;
+    let poly = roadPolylineCache.get(cacheKey);
+    if (!poly || poly.length < 2) {
+      const route = await calculateNavigationRoute({
+        originLat: curLat,
+        originLng: curLng,
+        stops: [
+          {
+            id: lead.targetShelterId,
+            name: lead.targetShelterName ?? lead.targetShelterId,
+            kind: 'SHELTER_DROP',
+            lat: destLat,
+            lng: destLng,
+          },
+        ],
+        travelMode: 'Car',
+      });
+      poly =
+        route.geometry.length >= 2
+          ? route.geometry
+          : [
+              [curLat, curLng],
+              [destLat, destLng],
+            ];
+      roadPolylineCache.set(cacheKey, poly);
+      if (roadPolylineCache.size > 40) {
+        const oldest = roadPolylineCache.keys().next().value;
+        if (oldest) roadPolylineCache.delete(oldest);
+      }
+    }
+
+    // Find closest polyline vertex to current position, then advance ~24% of the leg
+    let closestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const d = haversineKm(curLat, curLng, poly[i][0], poly[i][1]);
+      if (d < bestD) {
+        bestD = d;
+        closestIdx = i;
+      }
+    }
+    const stride = Math.max(1, Math.ceil(poly.length * 0.24));
+    const nextIdx = Math.min(poly.length - 1, closestIdx + stride);
+    const [nextLat, nextLng] = poly[nextIdx];
+    const remainingKm = haversineKm(nextLat, nextLng, destLat, destLng);
+
+    if (nextIdx >= poly.length - 1 || remainingKm <= 0.2) {
+      try {
+        await deliverClaim({
+          claimId: lead.id,
+          qrCode: lead.targetShelterDoorQrCode || lead.bundleQrCode || lead.bundleShortCode || '',
+          lat: destLat,
+          lng: destLng,
+          actor,
+        });
+        roadPolylineCache.delete(cacheKey);
+        actions.push(`${actor.name.split(' ')[0]} delivered ${lead.bundleShortCode} to ${lead.targetShelterName}`);
+      } catch {
+        // Ignore if status changed concurrently
+      }
+    } else {
+      await recordVehicleGpsPing({
+        lat: nextLat,
+        lng: nextLng,
+        accuracyM: 8,
+        speedKmh: 24,
+        source: 'DEMO_SIM',
+        actor,
+      });
+      actions.push(`${actor.name.split(' ')[0]} moving (${remainingKm.toFixed(1)} km to ${lead.targetShelterName})`);
+    }
+  }
+
+  // 2. Auto-pickup up to 1 RESERVED claim so it launches onto the live map
+  const reservedClaim = activeClaims.find((c) => c.status === 'RESERVED');
+  if (reservedClaim) {
+    const actor = actorsById.get(reservedClaim.volunteerId) ?? aarav;
+    try {
+      await pickupClaim({
+        claimId: reservedClaim.id,
+        qrCode: reservedClaim.bundleQrCode || reservedClaim.bundleShortCode || '',
+        actor,
+      });
+      actions.push(`${actor.name.split(' ')[0]} scanned & picked up ${reservedClaim.bundleShortCode}`);
+    } catch {
+      // Ignore if lease expired or changed
+    }
+  }
+
+  // 3. Keep hubs stocked when available bundles dip below 3
+  const availableBundles = bundles.filter((b) => b.status === 'AVAILABLE');
+  if (availableBundles.length < 3) {
+    const hubIds = ['cp-cp', 'cp-hk', 'cp-roh'];
+    const hubId = hubIds[tick % hubIds.length];
+    try {
+      const created = await createBundle({
+        collectionPointId: hubId,
+        blankets: 6 + (tick % 5) * 2,
+        adultJackets: 2 + (tick % 3),
+        kidsJackets: 1 + (tick % 3),
+        conditionNote: 'Autopilot intake batch — freshly sorted & QR-tagged',
+        actor: hubMeera,
+      });
+      availableBundles.push(created);
+      actions.push(`Hub packed ${created.shortCode} at ${created.collectionPointName}`);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // 4. Every 3rd tick, simulate a winter cold-wave demand surge at a rotating shelter
+  const openRequests = shelters.flatMap((s) =>
+    s.requests.filter((r) => r.status === 'OPEN' || r.status === 'PARTIAL')
+  );
+  if (tick % 3 === 0) {
+    const targetShelter = shelters[tick % shelters.length];
+    const existingReq = targetShelter.requests.find(
+      (r) => r.status === 'OPEN' || r.status === 'PARTIAL'
+    );
+    try {
+      if (existingReq) {
+        await updateShelterRequest({
+          requestId: existingReq.id,
+          neededBlankets: existingReq.needed.blankets + 6,
+          neededAdultJackets: existingReq.needed.adultJackets + 2,
+          urgency: 'CRITICAL',
+          note: 'Autopilot cold-wave surge: extra blankets needed tonight.',
+          actor: shlKabir,
+        });
+        actions.push(`${targetShelter.name} surged demand (+6B, +2AJ)`);
+      } else {
+        const createdReq = await createShelterRequest({
+          shelterId: targetShelter.id,
+          urgency: 'HIGH',
+          blankets: 10,
+          adultJackets: 4,
+          kidsJackets: 2,
+          note: 'Autopilot night intake request.',
+          actor: shlKabir,
+        });
+        openRequests.push(createdReq);
+        actions.push(`${targetShelter.name} posted new winter request`);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // 5. Keep up to 2 volunteers actively running deliveries
+  const busyVolunteers = new Set(activeClaims.map((c) => c.volunteerId));
+  if (busyVolunteers.size < 2 && availableBundles.length > 0 && openRequests.length > 0) {
+    const idleActor = !busyVolunteers.has(aarav.id) ? aarav : priya;
+    const bundle = availableBundles[0];
+    const req = openRequests[tick % openRequests.length];
+    try {
+      await createClaim({
+        bundleId: bundle.id,
+        targetRequestId: req.id,
+        expectedVersion: bundle.version,
+        actor: idleActor,
+      });
+      actions.push(`${idleActor.name.split(' ')[0]} claimed ${bundle.shortCode} → ${req.shelterName}`);
+    } catch {
+      // Ignore conflict cleanly
+    }
+  }
+
+  // 6. Every 6th tick, trigger a mid-route shelter cut so live rerouting happens autonomously
+  if (tick % 6 === 0 && inTransitClaims.length > 0) {
+    try {
+      const cut = await triggerMidRouteCut(inTransitClaims[0].id);
+      if (cut.flaggedClaimIds.length > 0) {
+        actions.push(`Mid-route cut flagged ${cut.flaggedClaimIds.length} run(s) for reroute`);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return {
+    tick,
+    actions: actions.slice(0, 4),
+    activeVehicles: byVolunteer.size,
+    timestamp: new Date().toISOString(),
+  };
 }

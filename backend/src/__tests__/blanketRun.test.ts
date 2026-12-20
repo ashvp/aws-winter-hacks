@@ -20,7 +20,8 @@ import {
   rerouteClaim,
   sweepExpiredLeases,
 } from '../services/claimService.js';
-import { simulateRaceCondition } from '../services/demoService.js';
+import { runAutopilotTick, simulateRaceCondition } from '../services/demoService.js';
+import { runIntegrityCheck } from '../services/impactService.js';
 import { getUserById, listBundles, lookupQrCode } from '../services/inventoryService.js';
 import { buildRoutingNetwork } from '../services/routingService.js';
 import { updateShelterRequest } from '../services/shelterService.js';
@@ -448,5 +449,17 @@ describe('Blanket Run hybrid backend', () => {
     expect(alert.isColdWave).toBe(true);
     expect(alert.coldBoost).toBe(true);
     expect(alert.summary).toBe('6°C tonight');
+  });
+
+  it('runs 4 autonomous Live City Autopilot ticks while keeping database invariants intact', async () => {
+    let totalActions = 0;
+    for (let i = 1; i <= 4; i++) {
+      const tick = await runAutopilotTick(i);
+      expect(tick.tick).toBe(i);
+      totalActions += tick.actions.length;
+    }
+    expect(totalActions).toBeGreaterThanOrEqual(4);
+    const integrity = await runIntegrityCheck();
+    expect(integrity.ok).toBe(true);
   });
 });

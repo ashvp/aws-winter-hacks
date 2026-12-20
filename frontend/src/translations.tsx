@@ -108,6 +108,9 @@ const TRANSLATIONS: Record<Exclude<Lang, 'en'>, Record<string, string>> = {
     'Move Active Volunteer GPS (+30%)': 'தன்னார்வலர் GPS நகர்த்து (+30%)',
     'Expire Pending Claim Leases Now': 'காலாவதி முன்பதிவுகளை விடுவி',
     'Reset Demo Scenario': 'டெமோவை மீட்டமை',
+    'Live City Autopilot': 'நேரடி நகர ஆட்டோபைலட்',
+    Autopilot: 'ஆட்டோபைலட்',
+    Stop: 'நிறுத்து',
   },
   hi: {
     // Nav & top bar
@@ -203,6 +206,9 @@ const TRANSLATIONS: Record<Exclude<Lang, 'en'>, Record<string, string>> = {
     'Move Active Volunteer GPS (+30%)': 'वॉलंटियर GPS आगे बढ़ाएँ (+30%)',
     'Expire Pending Claim Leases Now': 'पेंडिंग रिज़र्वेशन समाप्त करें',
     'Reset Demo Scenario': 'डेमो रीसेट करें',
+    'Live City Autopilot': 'लाइव सिटी ऑटोपायलट',
+    Autopilot: 'ऑटोपायलट',
+    Stop: 'रोकें',
   },
 };
 

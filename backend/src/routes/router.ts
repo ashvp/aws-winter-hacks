@@ -23,7 +23,12 @@ import {
   rerouteClaim,
   sweepExpiredLeases,
 } from '../services/claimService.js';
-import { simulateRaceCondition, stepSimulatedGps, triggerMidRouteCut } from '../services/demoService.js';
+import {
+  runAutopilotTick,
+  simulateRaceCondition,
+  stepSimulatedGps,
+  triggerMidRouteCut,
+} from '../services/demoService.js';
 import {
   calculateNavigationRoute,
   getLocationMapConfig,
@@ -543,6 +548,12 @@ export async function handleRequest(req: HttpRequest): Promise<HttpResponse> {
     if (method === 'POST' && path === '/api/demo/expire-leases') {
       const result = await sweepExpiredLeases(true);
       return json(200, result);
+    }
+
+    if (method === 'POST' && path === '/api/demo/autopilot-tick') {
+      const raw = (req.body ?? {}) as { stepIndex?: number };
+      const result = await runAutopilotTick(Number(raw.stepIndex ?? 1));
+      return json(200, result, requestId);
     }
 
     if (method === 'POST' && path === '/api/demo/reset') {
